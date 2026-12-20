@@ -3,6 +3,14 @@ import PDFDocument from 'pdfkit';
 import nodemailer from 'nodemailer';
 
 type Leg = {
+  segments?: {
+    from: string;
+    to: string;
+    depart: string;
+    arrive: string;
+    operator: string;
+    number: string;
+  }[];
   from: string;
   to: string;
   date: string;
@@ -22,14 +30,53 @@ const clock = (n: number) =>
   ':' +
   String(n % 60).padStart(2, '0') +
   (n >= 1440 ? ' (+1 day)' : '');
+function airSummary(b: Booking) {
+  const segments = itinerary(b).flights.flatMap((f) => f.segments ?? []);
+  return [
+    b.inventory === 'live' ? 'Airline reservation' : 'TEST ONLY · Not valid for travel',
+    'Reference ' + b.reference + ' · ' + b.status,
+    'Airline PNR ' + (b.pnr ?? 'Unconfirmed'),
+    'Ticket numbers ' + (b.tickets.join(', ') || 'None issued'),
+    'Passenger names',
+    ...(b.passengers as { name: string; family: string }[]).map((p) => p.name + ' ' + p.family),
+    'Flight times at each airport',
+    ...segments.map(
+      (s) =>
+        s.number +
+        ' · ' +
+        s.from +
+        ' ' +
+        s.depart.replace('T', ' ') +
+        ' to ' +
+        s.to +
+        ' ' +
+        s.arrive.replace('T', ' ') +
+        ' · Operated by ' +
+        s.operator,
+    ),
+    'Payment ' + b.paymentId + ' · INR ' + b.total,
+    'Refund amount INR ' + b.refundAmount + ' · ' + (b.refundId ?? b.status),
+  ].join('\n');
+}
 export function documentPdf(b: Booking, invoice = false): Promise<Buffer> {
-  const doc = new PDFDocument({ size: 'A4', margin: 0 });
+  const airline = b.inventory === 'test' || b.inventory === 'live';
+  const doc = new PDFDocument({ size: 'A4', margin: airline ? 44 : 0 });
   const chunks: Buffer[] = [];
   const output = new Promise<Buffer>((resolve, reject) => {
     doc.on('data', (c) => chunks.push(c));
     doc.on('error', reject);
     doc.on('end', () => resolve(Buffer.concat(chunks)));
   });
+  if (airline) {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(22)
+      .fillColor('#102748')
+      .text(invoice ? 'AeroVia · Payment receipt' : 'AeroVia · E-ticket itinerary');
+    doc.moveDown().font('Helvetica').fontSize(12).text(airSummary(b), { lineGap: 6 });
+    doc.end();
+    return output;
+  }
   const { trip, flights } = itinerary(b);
   const text = (s: string, x: number, y: number, size = 12, color = '#102748', bold = false) =>
     doc
@@ -88,19 +135,28 @@ export async function confirmation(b: Booking, to: string, send = false) {
   const info = await transport.sendMail({
     from: process.env.MAIL_FROM || 'AeroVia <demo@example.com>',
     to,
-    subject: 'AeroVia simulation · ' + b.reference + ' · ' + b.status,
-    text:
-      'Test reservation ' +
+    subject:
+      (b.inventory === 'live' ? 'AeroVia · ' : 'AeroVia simulation · ') +
       b.reference +
-      ' is ' +
-      b.status +
-      '. Total INR ' +
-      b.total +
-      '. Refund amount INR ' +
-      b.refundAmount +
-      '. No real payment or travel entitlement.',
+      ' · ' +
+      b.status,
+    text:
+      b.inventory !== 'mock'
+        ? airSummary(b)
+        : 'Test reservation ' +
+          b.reference +
+          ' is ' +
+          b.status +
+          '. Total INR ' +
+          b.total +
+          '. Refund amount INR ' +
+          b.refundAmount +
+          '. No real payment or travel entitlement.',
     attachments: await Promise.all(
-      (b.status === 'PAID' ? ['ticket', 'invoice'] : ['invoice']).map(async (name) => ({
+      (b.status === 'PAID' && (b.inventory === 'mock' || b.tickets.length > 0)
+        ? ['ticket', 'invoice']
+        : ['invoice']
+      ).map(async (name) => ({
         filename: b.reference + '-' + name + '.pdf',
         content: await documentPdf(b, name === 'invoice'),
       })),

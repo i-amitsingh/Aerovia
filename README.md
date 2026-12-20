@@ -2,13 +2,13 @@
 
 Phase 2 adds simulated commercial flight search and booking to the trip planner and customer accounts. Open [the web app](http://127.0.0.1:3000), choose **Sign up**, and create a customer account with a password of 12–128 characters. Reload the page to check the session. Select your name to view the account or log out.
 
-The **Flights** and **Private charter** tabs let you choose airports, dates and travellers. The airport picker uses a local list of 17 airports. You can preview a trip and save up to 20 plans under **My trips**. Plans stay in this browser across sign-outs and are visible to anyone using the same browser profile. Accounts and sessions are stored in PostgreSQL. Commercial reservations are simulations. Live fares and real ticket issuance are future phases.
+The **Flights** and **Private charter** tabs let you choose airports, dates and travellers. The airport picker uses a local list of 17 airports. You can preview a trip and save up to 20 plans under **My trips**. Plans stay in this browser across sign-outs and are visible to anyone using the same browser profile. Accounts and sessions are stored in PostgreSQL. Commercial reservations use simulated inventory by default. See Phase 7 for Duffel and Razorpay configuration.
 
 ## Try a commercial booking
 
 Choose a route and future dates, then **Search flights**. Compare options by price, duration, time, airline, stops and refundability. Select each leg, enter fictional passenger names and dates of birth, review, and sign in to confirm. Open **My trips** to see the stored booking reference and itinerary. Saved plans remain browser-only.
 
-All times use IST, even abroad. The generated schedules, durations, baggage rules and fares are illustrative. Each leg has up to six offers. The price includes passenger and cabin factors plus a simulated 12% tax. Redis holds the search for 15 minutes. The server resolves selected IDs against that snapshot and stores one reservation per account per search in PostgreSQL. No airline inventory is decremented. Start a new search for a separate booking.
+Mock times use IST. Duffel itineraries show local airport times. The generated schedules, durations, baggage rules and fares are illustrative. Each leg has up to six offers. The price includes passenger and cabin factors plus a simulated 12% tax. Redis holds the search for 15 minutes. The server resolves selected IDs against that snapshot and stores one reservation per account per search in PostgreSQL. No airline inventory is decremented. Start a new search for a separate booking.
 
 - POST `/api/v1/flights/search` takes `{"mode":"flight","origin":"BLR","destination":"DEL","departure":"2027-06-15","returning":null,"adults":1,"children":0,"infants":0,"cabin":"Economy"}`. Use future dates.
 - POST `/api/v1/bookings` takes `{"searchId":"<returned UUID>","choices":[0],"passengers":[{"name":"Test Person","dob":"1995-01-01"}]}`. Send one offer ID per leg, with adults followed by children and infants.
@@ -109,7 +109,7 @@ Run `pnpm --filter @aerovia/api exec prisma migrate dev --name <change>` to crea
 
 After review, select **Continue to payment**. A pending booking appears under **My trips**. Choose **Pay**. Without keys in development you can simulate a decline, retry, then simulate success. Download the ticket, invoice and email from the booking. Use fictional names and an account you control. PDFs use standard Latin fonts. No document authorizes actual travel.
 
-For Razorpay Standard Checkout, add both test credentials from the Razorpay dashboard to the root `.env` as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Enable automatic capture for the test account. Live key IDs are rejected. Restart NestJS and create a fresh booking after changing modes. The simulator is disabled in production. The browser tests expect local simulation and no SMTP.
+For Razorpay Standard Checkout, add both test credentials from the Razorpay dashboard to the root `.env` as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Enable automatic capture for the test account. Live key IDs are rejected outside the explicitly enabled live airline mode. Restart NestJS and create a fresh booking after changing modes. The simulator is disabled in production. The browser tests expect local simulation and no SMTP.
 
 The server creates orders in INR paise, checks the checkout signature, and verifies captured amount, currency and order against Razorpay. **Check status** recovers interrupted checkout. The API also checks up to ten outstanding Razorpay orders per minute, cycling through pending records. An unsettled Razorpay order cannot be cancelled locally while it could still capture. If a refund submission times out, verify the payment in the test dashboard before manually retrying there. The app reconciles provider refunds and does not blindly resubmit.
 
@@ -138,7 +138,7 @@ Run `pnpm db:migrate`, `pnpm db:generate` and `pnpm db:admin` when upgrading a l
 - **Users** supports account search, customer and support role changes, session revocation, suspension and restoration. Administrators cannot change themselves or other admins here. Support has no admin access. Suspensions revoke existing sessions and remove aircraft from new searches and reservations.
 - **Operators** shows pending applications by default. In a separate customer account, open the profile and apply with a fictional company and certificate number. A reviewer manually checks these details and records a decision. There is no registry lookup or document authentication. Rejected applicants can read the reason and reapply. Approved operators sign in again to access Fleet. Existing operator accounts carry forward as approved.
 - **Bookings** shows commercial reservations, charter advances and balances. Cancellation follows the existing departure, fare and charter rules. Email retries are limited to queued or failed confirmations. All booking actions require a reason.
-- **Payments** searches orders, captures and refunds. Reconcile checks a single order against Razorpay test data and updates matching pending captures or refunds. Mismatches require investigation. Simulator checks only compare local identifiers and state. Reconciliation never creates a capture or retries a refund payout. After a gateway error, check current status before taking further action. There is no bank settlement import.
+- **Payments** searches orders, captures and refunds. Reconcile checks a single order against the configured Razorpay account and updates matching pending captures or refunds. Mismatches require investigation. Simulator checks only compare local identifiers and state. Reconciliation never creates a capture or retries a refund payout. After a gateway error, check current status before taking further action. There is no bank settlement import.
 - **Revenue** groups simulated and sandbox INR collections by capture date in IST. Processed refunds reduce that day's net amount. Pending and failed refunds remain outstanding. Charter invoices count as separate payments. These figures describe collections before costs and fees.
 - **Activity** records admin IDs, target IDs or references, timestamps, actions and notes. Keep secrets and sensitive personal details out of notes.
 
@@ -151,3 +151,24 @@ After upgrading, run `pnpm db:migrate` and `pnpm db:generate`, then restart deve
 The API accepts `DB_POOL_SIZE` (1–50, default 8). Commercial searches share only a five-minute Redis cache of public route classifications. Each search retains a separate 15-minute offer snapshot. Charter availability is filtered in SQL and checked again under a lock at reservation. The payment poller uses a renewable Redis lease and a shared cursor. Conditional database writes protect state transitions if a lease expires.
 
 Run `pnpm build` and `pnpm test:production` against local development services for the production-mode smoke test. It starts an isolated loopback API on port 4149 with ephemeral secrets. The [deployment runbook](deploy/README.md) covers HTTPS, replicas, private monitoring, backup and rollback.
+
+## Phase 7 · Airline inventory and payment integration
+
+Start with the root `.env` for local development or the restricted `deploy/.env.production` on the server. Restart the API after changing these settings. Keep separate databases and Redis instances per environment. Switching providers with unresolved payments can strand orders.
+
+| Mode | Server settings | Result |
+| --- | --- | --- |
+| Mock | FLIGHT_MODE=mock and ENABLE_LIVE_BOOKINGS=no | Local generated inventory. Development has a payment simulator when Razorpay is absent. |
+| Supplier sandbox | FLIGHT_MODE=test, DUFFEL_TOKEN from a Duffel test account and matching Razorpay test credentials | Supplier test offers and test PNRs. Use fictional passenger details. |
+| Live | NODE_ENV=production, HTTPS WEB_ORIGIN, FLIGHT_MODE=live, ENABLE_LIVE_BOOKINGS=yes, live DUFFEL_TOKEN, RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET | Captures real money and purchases airline orders from the funded Duffel balance. Disabled by default. Simulated charter payments are blocked in this mode. |
+
+1. Configure a [Duffel](https://duffel.com/docs/api/v2/offer-requests) account and a [Razorpay](https://dashboard.razorpay.com/) merchant account with automatic capture. Keep all secret values server-side. The browser receives only the Razorpay key ID, order ID and amount for checkout.
+2. INR offers use their quoted amount. For another settlement currency, set DUFFEL_FX_CURRENCY, DUFFEL_FX_INR (INR per settlement unit) and DUFFEL_FX_UNTIL (ISO UTC timestamp ending in Z). The merchant supplies the rate. The app rounds up to whole rupees. Unsupported currencies and expired rates are excluded. Refresh rates before expiry.
+3. Set a distinct random RAZORPAY_WEBHOOK_SECRET of at least 16 characters. Configure POST `/api/v1/webhooks/razorpay` at the HTTPS application origin for payment.captured, order.paid, refund.processed and refund.failed. The server verifies the raw request signature and rechecks the gateway. Polling recovers missed events.
+4. Test a search, price change, payment, duplicate callback, airline locator, ticket and refund in a separate sandbox before enabling live mode. Keep all integration and browser tests on local mock settings with SMTP disabled. They use intercepted requests and do not verify merchant account activation.
+
+A search returns up to 50 supported offers. Return segments stay bundled. Airline offers that require identity documents are excluded. Search selections are repriced at booking, checkout and after capture. A failed check before airline submission after capture starts a refund. An uncertain supplier response moves the booking to REVIEW. Use **Check status** or **Admin → Bookings → Reconcile** to retrieve an existing [Duffel order](https://duffel.com/docs/api/v2/orders) without submitting a second one. For unresolved cases compare the reference, order and payment in both provider consoles before manual resolution. Paid airline changes and cancellations require supplier support. A PNR confirms the reservation. Only supplier-issued electronic ticket identifiers unlock airline ticket downloads.
+
+## Phase 8 · Release checks
+
+Run `pnpm test:load` against local mock servers once per rate-limit window. It verifies 240 search, session and readiness responses across eight clients and fails above a two-second p95. This is a local regression check. Measure production capacity separately. See the [deployment guide](deploy/README.md).

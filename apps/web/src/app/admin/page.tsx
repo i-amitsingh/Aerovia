@@ -44,6 +44,7 @@ const date = (v: string) =>
   });
 type Point = { day: string; kind: string; gross: number; refund: number; count: number };
 type Stats = {
+  live: boolean;
   asOf: number;
   series: Point[];
   pending: number;
@@ -61,6 +62,10 @@ type Person = User & {
   _count: { bookings: number; fleet: number };
 };
 type Bill = {
+  inventory: string;
+  pnr?: string;
+  supplierOrder?: string;
+  tickets: string[];
   reference: string;
   status: string;
   createdAt: string;
@@ -243,8 +248,9 @@ function Revenue() {
             </article>
           </div>
           <small>
-            Test and simulator payments grouped by capture day in IST. Completed refunds reduce the
-            original day’s collections. Charter advances and balances count separately.
+            {data.live ? 'Live payments' : 'Test and simulator payments'} grouped by capture day in
+            IST. Completed refunds reduce the original day’s collections. Charter advances and
+            balances count separately.
           </small>
         </>
       )}
@@ -286,6 +292,8 @@ function Directory({ section }: { section: Section }) {
             '',
             'PENDING',
             'PAID',
+            'ISSUING',
+            'REVIEW',
             'CANCELLED',
             'REFUND_PENDING',
             'REFUND_FAILED',
@@ -431,10 +439,18 @@ function Directory({ section }: { section: Section }) {
                     {r.itinerary?.flights?.map((f) => f.number + ' · ' + f.date).join(' / ')}
                   </p>
                   <p>
+                    {r.inventory !== 'mock' && (
+                      <span>
+                        Duffel {r.inventory} · PNR {r.pnr ?? 'Pending'} · {r.supplierOrder} ·{' '}
+                        {r.tickets.join(', ')}{' '}
+                      </span>
+                    )}
                     {r.gatewayOrder?.startsWith('demo_')
                       ? 'Simulator'
                       : r.gatewayOrder
-                        ? 'Razorpay test'
+                        ? r.inventory === 'live'
+                          ? 'Razorpay live'
+                          : 'Razorpay test'
                         : 'No order'}{' '}
                     · Email {r.mailStatus}
                   </p>
@@ -450,7 +466,8 @@ function Directory({ section }: { section: Section }) {
                         {r.paymentId &&
                           ['FAILED', 'QUEUED'].includes(r.mailStatus) &&
                           action(r, 'email', 'Retry email')}
-                        {['PENDING', 'PAID'].includes(r.status) &&
+                        {!(r.inventory !== 'mock' && r.paymentId) &&
+                          ['PENDING', 'PAID'].includes(r.status) &&
                           !(
                             r.reference.startsWith('CH-') &&
                             (r.paymentId || trip?.cabin.includes('balance'))

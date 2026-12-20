@@ -126,8 +126,8 @@ export function Help() {
         <details open>
           <summary>Can I book a flight?</summary>
           <p>
-            Sign in to confirm a simulated flight booking. Live fares and ticket purchases aren’t
-            available yet.
+            Check the inventory and payment labels before confirming. Only live airline bookings can
+            be used for travel.
           </p>
         </details>
         <details>

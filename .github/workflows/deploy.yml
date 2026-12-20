@@ -1,0 +1,53 @@
+name: Deploy verified AeroVia release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: aerovia-production
+  cancel-in-progress: false
+jobs:
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful Verify run for this exact main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" --jq '.workflow_runs[0].conclusion')
+          test "$result" = success
+  release:
+    needs: gate
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy tracked files over authenticated SSH
+        env:
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DOMAIN: ${{ vars.SITE_HOST }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$DEPLOY_TARGET" =~ ^[a-zA-Z0-9_.-]+@[a-zA-Z0-9.-]+$ && "$DEPLOY_TARGET" != -* ]]
+          [[ "$DOMAIN" =~ ^[a-z0-9][a-z0-9.-]+\.[a-z]+$ ]]
+          [[ "${DEPLOY_PORT:-22}" =~ ^[0-9]+$ ]]
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/release-key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/hosts"
+          unset DEPLOY_KEY KNOWN_HOSTS
+          git archive HEAD | ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -i "$RUNNER_TEMP/release-key" -p "${DEPLOY_PORT:-22}" "$DEPLOY_TARGET" "set -eu; umask 077; mkdir -p aerovia/releases; cd aerovia/releases; dir=\$(mktemp -d $GITHUB_SHA.XXXXXX); cd \"\$dir\"; tar -xf -; sh deploy/release.sh '$DOMAIN'"
+          curl --retry 12 --retry-delay 5 --retry-all-errors -fsS "https://$DOMAIN/" -o /dev/null
+          curl -fsS "https://$DOMAIN/admin" -o /dev/null
+          curl -fsS "https://$DOMAIN/api/v1/flights/mode" | jq -e '.success and .data.inventory'
+          for path in /internal/metrics /api/v1/health/ready /api/docs-json; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "https://$DOMAIN$path")" = 404
+          done
+          printf 'Website https://%s/\n\nAdmin https://%s/admin\n\nAPI https://%s/api/v1/flights/mode\n' "$DOMAIN" "$DOMAIN" "$DOMAIN" >> "$GITHUB_STEP_SUMMARY"

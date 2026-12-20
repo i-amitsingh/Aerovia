@@ -1,3 +1,4 @@
+import { checkMode, issue, mode, recover, reprice } from './duffel';
 import { RedisService } from '../../infrastructure/redis/redis.service';
 import { Metrics } from '../../common/metrics';
 import { Roles, RolesGuard } from '../auth/roles.guard';
@@ -37,8 +38,13 @@ function keys() {
   const id = process.env.RAZORPAY_KEY_ID,
     secret = process.env.RAZORPAY_KEY_SECRET;
   if (!id && !secret && process.env.NODE_ENV !== 'production') return null;
-  if (!id?.startsWith('rzp_test_') || !secret)
-    throw new ServiceUnavailableException('Configure Razorpay test credentials.');
+  if (
+    !id?.startsWith(mode() === 'live' ? 'rzp_live_' : 'rzp_test_') ||
+    !secret ||
+    (mode() === 'live' &&
+      (process.env.NODE_ENV !== 'production' || process.env.ENABLE_LIVE_BOOKINGS !== 'yes'))
+  )
+    throw new ServiceUnavailableException('Configure matching Razorpay credentials.');
   return { id, secret };
 }
 async function gateway(path: string, body?: object) {
@@ -63,7 +69,7 @@ function beforeDeparture(b: Booking) {
   if (Date.parse(f.date + 'T00:00:00+05:30') + f.start * 60000 <= Date.now())
     throw new ConflictException('Departure has passed.');
 }
-@ApiTags('Test payments')
+@ApiTags('Payments')
 @ApiCookieAuth('access_token')
 @UseGuards(JwtAuthGuard)
 @Controller('bookings/:ref')
@@ -106,7 +112,7 @@ export class PaymentsController {
         },
         data: { status: 'CANCELLED' },
       });
-      if (!process.env.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) return;
+      if (!process.env.RAZORPAY_KEY_ID) return;
       const batch = await this.db.booking.findMany({
         where: {
           reference: { gt: (await client.get(cursorKey)) ?? '' },
@@ -269,7 +275,11 @@ export class PaymentsController {
     let b = await this.owned(ref, req);
     if (b.status !== 'PENDING')
       throw new ConflictException('Check My trips for the latest status.');
-    beforeDeparture(b);
+    if (b.inventory === 'mock') {
+      if (mode() === 'live')
+        throw new ConflictException('Live checkout is unavailable for simulated inventory.');
+      beforeDeparture(b);
+    } else await reprice(b);
     const k = keys(),
       amount = b.total * 100;
     if (!b.gatewayOrder) {
@@ -295,10 +305,11 @@ export class PaymentsController {
     const b = await this.owned(ref, req);
     if (b.status !== 'PENDING') return b;
     if (!b.gatewayOrder) throw new BadRequestException('Start checkout first.');
+    if (b.inventory !== 'mock') checkMode(b.inventory);
     if (local(b)) {
       if (keys() || body?.result !== 'success')
         throw new BadRequestException('Demo payment declined. Try again.');
-      beforeDeparture(b);
+      if (b.inventory === 'mock') beforeDeparture(b);
       return this.paid(b, 'demo_pay_' + ref, req.user.email);
     }
     const k = keys(),
@@ -314,9 +325,57 @@ export class PaymentsController {
     return this.reconcile(b, req, id);
   }
   private async paid(b: Booking, paymentId: string, email: string) {
+    if (b.inventory !== 'mock') {
+      const claimed = await this.db.booking.updateMany({
+        where: { reference: b.reference, status: 'PENDING', paymentId: null },
+        data: { status: 'ISSUING', paidAt: new Date(), paymentId },
+      });
+      const where = { reference: b.reference };
+      if (!claimed.count) return this.db.booking.findUniqueOrThrow({ where });
+      // Only the winner may place a supplier order. Failures before submission
+      // are safe to refund. Unknown outcomes after submission require lookup.
+      let current;
+      try {
+        current = await reprice(b);
+      } catch {
+        const status = local(b) ? 'REFUNDED' : 'REFUND_PENDING';
+        const failed = await this.db.booking.update({
+          where,
+          data: {
+            status,
+            refundAmount: b.total,
+            refundId: local(b) ? 'demo_ref_' + b.reference : null,
+          },
+        });
+        if (local(b)) return this.notice(failed, email);
+        const refund = await gateway('payments/' + paymentId + '/refund', {
+          amount: b.total * 100,
+          receipt: b.reference,
+        });
+        return this.db.booking.update({ where, data: { refundId: refund.id } });
+      }
+      try {
+        const result = await issue(b, email, current);
+        return await this.confirmAir(b, result, email);
+      } catch {
+        await this.db.booking.updateMany({
+          where: { ...where, status: 'ISSUING' },
+          data: { status: 'REVIEW' },
+        });
+        return this.db.booking.findUniqueOrThrow({ where });
+      }
+    }
     const updated = await this.db.booking.updateMany({
       where: { reference: b.reference, status: 'PENDING' },
       data: { status: 'PAID', paymentId, paidAt: new Date(), mailStatus: 'QUEUED' },
+    });
+    const fresh = await this.db.booking.findUniqueOrThrow({ where: { reference: b.reference } });
+    return updated.count ? this.notice(fresh, email) : fresh;
+  }
+  private async confirmAir(b: Booking, result: Awaited<ReturnType<typeof issue>>, email: string) {
+    const updated = await this.db.booking.updateMany({
+      where: { reference: b.reference, status: { in: ['ISSUING', 'REVIEW'] } },
+      data: { ...result, status: 'PAID', mailStatus: 'QUEUED' },
     });
     const fresh = await this.db.booking.findUniqueOrThrow({ where: { reference: b.reference } });
     return updated.count ? this.notice(fresh, email) : fresh;
@@ -328,6 +387,19 @@ export class PaymentsController {
   }
   private async reconcile(b: Booking, req: Account, expectedId?: string) {
     const ref = b.reference;
+    if (b.inventory !== 'mock') {
+      checkMode(b.inventory);
+      if (
+        b.status === 'REVIEW' ||
+        (b.status === 'ISSUING' && b.paidAt && Date.now() - b.paidAt.getTime() > 60000)
+      )
+        return this.confirmAir(b, await recover(b), req.user.email);
+      if (b.status === 'PAID' && !b.tickets.length) {
+        const result = await recover(b);
+        if (result.tickets.length)
+          return this.db.booking.update({ where: { reference: ref }, data: result });
+      }
+    } else if (mode() === 'live') return b;
     if (!b.gatewayOrder || local(b)) return b;
     if (b.status === 'PENDING') {
       const payments = await gateway('orders/' + b.gatewayOrder + '/payments');
@@ -372,7 +444,14 @@ export class PaymentsController {
       (b.paymentId || (await this.db.quote.findFirst({ where: { balanceRef: ref } })))
     )
       throw new ConflictException('Charter advances are binding. Contact the operator.');
-    beforeDeparture(b);
+    if (b.inventory !== 'mock' && b.paymentId)
+      throw new ConflictException(
+        'Airline cancellations require supplier review. Contact support.',
+      );
+    if (b.inventory === 'mock') {
+      if (mode() === 'live' && b.paymentId) throw new ConflictException('Payment mode changed.');
+      beforeDeparture(b);
+    }
     if (b.status === 'PENDING' && b.gatewayOrder && !local(b))
       throw new ConflictException('An open Razorpay order must be reconciled before cancellation.');
     const refundAmount = b.paymentId
@@ -414,7 +493,8 @@ export class PaymentsController {
     if (
       !b.paymentId ||
       !['invoice', 'ticket', 'email'].includes(kind) ||
-      (kind === 'ticket' && b.status !== 'PAID')
+      ['ISSUING', 'REVIEW'].includes(b.status) ||
+      (kind === 'ticket' && (b.status !== 'PAID' || (b.inventory !== 'mock' && !b.tickets.length)))
     )
       throw new NotFoundException();
     const email = kind === 'email';

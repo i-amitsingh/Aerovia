@@ -6,6 +6,16 @@ import { currentUser, useSession } from '@/lib/auth';
 import { usePanel } from '@/lib/panel';
 
 type Flight = {
+  inbound?: Flight;
+  expires?: string;
+  segments?: {
+    from: string;
+    to: string;
+    depart: string;
+    arrive: string;
+    operator: string;
+    number: string;
+  }[];
   id: number;
   airline: string;
   number: string;
@@ -20,9 +30,13 @@ type Flight = {
   total: number;
   refundable: boolean;
 };
-type Search = { searchId: string; legs: Flight[][] };
-type Passenger = { name: string; dob: string };
+type Search = { inventory?: string; searchId: string; legs: Flight[][] };
+type Passenger = { family?: string; phone?: string; title?: string; name: string; dob: string };
 export type Booking = {
+  inventory?: string;
+  pnr?: string;
+  tickets?: string[];
+  offerExpires?: string;
   status: string;
   mailStatus: string;
   paymentId?: string;
@@ -66,6 +80,22 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
   return result.data;
 }
 function Route({ f }: { f: Flight }) {
+  if (f.segments)
+    return (
+      <div className="grid gap-2 text-sm">
+        {f.segments.map((s, i) => (
+          <div key={i}>
+            <b>
+              {s.from} → {s.to} · {s.number}
+            </b>
+            <p>
+              {s.depart.replace('T', ' ').slice(0, 16)} → {s.arrive.replace('T', ' ').slice(0, 16)}
+            </p>
+            <small>Operated by {s.operator}</small>
+          </div>
+        ))}
+      </div>
+    );
   return (
     <div className="flex items-center gap-4 justify-between">
       <strong>
@@ -103,7 +133,7 @@ async function checkout(order: Order) {
     const Razorpay = window.Razorpay!;
     new Razorpay({
       ...order,
-      name: 'AeroVia · Test booking',
+      name: order.key?.startsWith('rzp_live_') ? 'AeroVia' : 'AeroVia · Test booking',
       currency: 'INR',
       handler: resolve,
       modal: {
@@ -128,7 +158,8 @@ export function Payment({
     initialData: booking,
     queryFn: () => api<Booking>(path + 'sync', {}),
     refetchOnMount: 'always',
-    refetchInterval: (q) => (q.state.data?.status === 'REFUND_PENDING' ? 15000 : false),
+    refetchInterval: (q) =>
+      ['REFUND_PENDING', 'ISSUING'].includes(q.state.data?.status ?? '') ? 15000 : false,
     retry: false,
   });
   const b = detail.data;
@@ -156,13 +187,21 @@ export function Payment({
       void cache.invalidateQueries({ queryKey: ['charter'] });
     },
   });
+  const airline = !!b.inventory && b.inventory !== 'mock',
+    live = b.inventory === 'live';
   const pending = b.status === 'PENDING',
     paid = b.status === 'PAID';
   const refund = paid
     ? b.itinerary.flights.reduce((n, f) => n + (f.refundable ? f.total : 0), 0)
     : 0;
   const labels: Record<string, string> = {
-    PAID: 'Test payment confirmed',
+    PAID: airline
+      ? live
+        ? 'Airline reservation confirmed'
+        : 'Test airline reservation confirmed'
+      : 'Test payment confirmed',
+    ISSUING: 'Payment received · Awaiting airline confirmation',
+    REVIEW: 'Payment received · Airline confirmation needs review',
     PENDING: 'Awaiting payment',
     CANCELLED: 'Booking cancelled',
     REFUNDED: 'Booking cancelled · Refunded',
@@ -176,9 +215,29 @@ export function Payment({
       className="grid gap-3 rounded-xl bg-slate-50 border border-slate-200 p-4 text-sm"
     >
       <strong className="text-lg">{labels[b.status]}</strong>
+      {airline && (
+        <div className="grid gap-1">
+          {b.pnr && <strong className="text-xl">Airline PNR · {b.pnr}</strong>}
+          {b.tickets?.length ? (
+            <p>Ticket numbers · {b.tickets.join(', ')}</p>
+          ) : paid ? (
+            <p>Ticket numbers pending. Check status before travel.</p>
+          ) : null}
+          {pending && b.offerExpires && (
+            <p>
+              Fare expires by {new Date(b.offerExpires).toLocaleString('en-IN')}. Price and
+              availability are checked again at checkout.
+            </p>
+          )}
+          {['REVIEW', 'ISSUING'].includes(b.status) && (
+            <p>Do not pay again. Check status or contact support with reference {b.reference}.</p>
+          )}
+          {paid && <p>Contact support for airline changes and cancellations.</p>}
+        </div>
+      )}
       {pending && !demo && (
         <button className="primary-btn" onClick={() => mutation.mutate('order')}>
-          Pay {money(b.total)} · Test mode
+          Pay {money(b.total)} · {live ? 'Live payment' : 'Test mode'}
         </button>
       )}
       {pending && demo && (
@@ -190,7 +249,7 @@ export function Payment({
           <button onClick={() => mutation.mutate('failure')}>Simulate decline</button>
         </>
       )}
-      {b.paymentId && (
+      {b.paymentId && !['ISSUING', 'REVIEW'].includes(b.status) && (
         <>
           <p className="break-all">Payment · {b.paymentId}</p>
           {b.refundAmount > 0 && (
@@ -199,7 +258,7 @@ export function Payment({
             </p>
           )}
           <div className="flex flex-wrap gap-4 text-blue-700 font-semibold">
-            {paid && (
+            {paid && (!airline || !!b.tickets?.length) && (
               <a href={'/api/v1/' + path + 'documents/ticket'} download>
                 E-ticket PDF
               </a>
@@ -223,10 +282,13 @@ export function Payment({
           )}
         </>
       )}
-      {(pending || b.status === 'REFUND_PENDING') && (
+      {(pending ||
+        (airline && paid) ||
+        ['ISSUING', 'REVIEW', 'REFUND_PENDING'].includes(b.status)) && (
         <button onClick={() => mutation.mutate('sync')}>Check status</button>
       )}
-      {(!charter || (pending && charter === 'advance')) &&
+      {!(airline && paid) &&
+        (!charter || (pending && charter === 'advance')) &&
         (paid || pending) &&
         (!cancel ? (
           <button className="text-red-700" onClick={() => setCancel(true)}>
@@ -260,17 +322,25 @@ export function Payment({
 function Receipt({ booking: b }: { booking: Booking }) {
   return (
     <div className="grid gap-3 py-3">
-      <strong>Mock booking · {b.reference}</strong>
+      <strong>
+        {b.inventory === 'live'
+          ? 'AeroVia booking'
+          : b.inventory === 'test'
+            ? 'Duffel test booking'
+            : 'Mock booking'}{' '}
+        · {b.reference}
+      </strong>
       {b.itinerary.flights.map((f) => (
         <div key={f.from}>
           <p className="text-sm mb-2">
-            {displayDate(f.date)} · {f.airline} {f.number} · IST
+            {displayDate(f.date)} · {f.airline} {f.number} · {f.segments ? 'Local times' : 'IST'}
           </p>
           <Route f={f} />
         </div>
       ))}
       <p>
-        {b.passengers.map((p) => p.name).join(', ')} · {b.itinerary.trip.cabin}
+        {b.passengers.map((p) => [p.name, p.family].filter(Boolean).join(' ')).join(', ')} ·{' '}
+        {b.itinerary.trip.cabin}
       </p>
       <b>Total {money(b.total)}</b>
       <Payment booking={b} />
@@ -318,9 +388,17 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
   const show = usePanel((s) => s.show);
   const { data: user } = useSession();
   const cache = useQueryClient();
+  const config = useQuery({
+    queryKey: ['flight-mode'],
+    queryFn: () => api<{ inventory: string }>('flights/mode'),
+    retry: false,
+  });
+  const [ages, setAges] = useState<number[]>();
+  const askAges = config.data?.inventory !== 'mock' && trip.children + trip.infants > 0 && !ages;
   const search = useQuery({
-    queryKey: ['flights', trip],
-    queryFn: () => api<Search>('flights/search', trip),
+    queryKey: ['flights', trip, ages, config.data?.inventory],
+    enabled: !!config.data && !askAges,
+    queryFn: () => api<Search>('flights/search', { ...trip, ages }),
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
@@ -354,6 +432,8 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
     },
     onSuccess: () => cache.invalidateQueries({ queryKey: ['bookings'] }),
   });
+  const provider = !!search.data?.inventory && search.data.inventory !== 'mock';
+  const live = search.data?.inventory === 'live';
   const leg = search.data?.legs[selected.length];
   const offered = (leg ?? []).filter(
     (f) =>
@@ -365,7 +445,7 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
     .filter(
       (f) =>
         (!airline || airline === f.airline) &&
-        (!direct || !f.via) &&
+        (!direct || (!f.via && !f.inbound?.via)) &&
         (!flex || f.refundable) &&
         (!max || f.total <= Number(max)) &&
         (!period || Math.floor(f.start / 360) === Number(period)),
@@ -379,13 +459,56 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
     else if (selected.length) setSelected(selected.slice(0, -1));
     else edit();
   }
+  if (config.error)
+    return (
+      <main className="wrap py-10">
+        <p role="alert">{config.error.message}</p>
+        <button onClick={() => config.refetch()}>Retry</button>
+      </main>
+    );
+  if (config.data && askAges)
+    return (
+      <main className="wrap py-10">
+        <form
+          className="ticket grid gap-4 max-w-xl mx-auto"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setAges(Array.from(new FormData(e.currentTarget).values(), Number));
+          }}
+        >
+          <h2>Ages on departure</h2>
+          <p>The airline uses each child’s age to price this trip.</p>
+          {Array.from({ length: trip.children + trip.infants }, (_, i) => (
+            <label key={i}>
+              {i < trip.children ? 'Child ' + (i + 1) : 'Infant ' + (i - trip.children + 1)}
+              <input
+                className="ml-3 border rounded p-2"
+                name={'age' + i}
+                type="number"
+                min={i < trip.children ? 2 : 0}
+                max={i < trip.children ? 11 : 1}
+                required
+              />
+            </label>
+          ))}
+          <button className="primary-btn">Find flights</button>
+          <button type="button" onClick={edit}>
+            Edit search
+          </button>
+        </form>
+      </main>
+    );
   if (booking.data && user?.id === booking.data.userId)
     return (
       <main className="market">
         <section className="ticket max-w-xl mx-auto">
           <CreditCard size={42} className="text-green-600" />
           <h2>Booking details</h2>
-          <p>This simulation does not issue a travel ticket.</p>
+          <p>
+            {live
+              ? 'Payment is required before airline confirmation.'
+              : 'This simulation does not issue a travel ticket.'}
+          </p>
           <Receipt booking={booking.data} />
           <button className="primary-btn" onClick={edit}>
             Plan another trip
@@ -411,7 +534,12 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
           {travellers(trip)} · {trip.cabin}
         </p>
         <p className="text-sm text-blue-700 mt-2 mb-6">
-          Simulated inventory · All times in IST · Fares for all travellers valid for 15 minutes
+          {provider
+            ? (live ? 'Live airline inventory' : 'Duffel test inventory') +
+              ' · Local airport times · Total trip fare for all passengers'
+            : search.data
+              ? 'Simulated inventory · All times in IST · Fares for all travellers valid for 15 minutes'
+              : 'Checking availability…'}
         </p>
         {search.isPending ? (
           <p>Finding flights…</p>
@@ -425,7 +553,12 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
               {leg ? (
                 <>
                   <h3>
-                    {selected.length ? 'Choose return' : 'Choose departure'} · {list.length} flights
+                    {provider && trip.returning
+                      ? 'Choose round trip'
+                      : selected.length
+                        ? 'Choose return'
+                        : 'Choose departure'}{' '}
+                    · {list.length} flights
                   </h3>
                   <div className="filters">
                     <select
@@ -470,10 +603,12 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                       <input type="checkbox" checked={direct} onChange={() => setDirect(!direct)} />{' '}
                       Non-stop
                     </label>
-                    <label>
-                      <input type="checkbox" checked={flex} onChange={() => setFlex(!flex)} />{' '}
-                      Refundable
-                    </label>
+                    {!provider && (
+                      <label>
+                        <input type="checkbox" checked={flex} onChange={() => setFlex(!flex)} />{' '}
+                        Refundable
+                      </label>
+                    )}
                   </div>
                   {!list.length && <p>No matching flights. Change filters, times or dates.</p>}
                   {list.map((f) => (
@@ -483,11 +618,23 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                           <b>{f.airline}</b>
                           <small className="block">{f.number}</small>
                         </div>
-                        <Route f={f} />
+                        <div>
+                          <Route f={f} />
+                          {f.inbound && (
+                            <>
+                              <hr className="my-2 border-slate-200" />
+                              <Route f={f.inbound} />
+                            </>
+                          )}
+                        </div>
                         <div>
                           <b>{money(f.total)}</b>
                           <small className="block">
-                            {f.refundable ? 'Refundable' : 'Non-refundable'}
+                            {provider
+                              ? 'Full itinerary'
+                              : f.refundable
+                                ? 'Refundable'
+                                : 'Non-refundable'}
                           </small>
                         </div>
                         <button
@@ -506,11 +653,22 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                         </button>
                       </div>
                       <details className="text-sm mt-4">
-                        <summary>Fare details</summary>Base {money(f.base)} + taxes {money(f.tax)} ·
-                        7 kg cabin and 15 kg checked baggage per seated passenger.{' '}
-                        {f.refundable
-                          ? 'Refundable before departure.'
-                          : 'No refund after confirmation.'}
+                        <summary>Fare details</summary>
+                        {provider ? (
+                          <p>
+                            All segments included. Airline baggage and change rules apply. Check
+                            with support before booking. Offer expires{' '}
+                            {new Date(f.expires!).toLocaleString('en-IN')}.
+                          </p>
+                        ) : (
+                          <>
+                            Base {money(f.base)} + taxes {money(f.tax)} · 7 kg cabin and 15 kg
+                            checked baggage per seated passenger.{' '}
+                            {f.refundable
+                              ? 'Refundable before departure.'
+                              : 'No refund after confirmation.'}
+                          </>
+                        )}
                       </details>
                     </article>
                   ))}
@@ -527,8 +685,10 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                 >
                   <h3>{review ? 'Review booking' : 'Passenger details'}</h3>
                   <p className="text-sm my-3">
-                    Use fictional details for this demo. Ages at departure: adult 12+, child 2–11,
-                    infant under 2.
+                    {live
+                      ? 'Enter names exactly as on travel documents. Details will be shared with Duffel and the airline.'
+                      : 'Use fictional details for this demo.'}{' '}
+                    Ages at departure: adult 12+, child 2–11, infant under 2.
                   </p>
                   {people.map((p, i) => (
                     <fieldset key={i} className="mb-5">
@@ -542,19 +702,54 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                       </legend>
                       {review ? (
                         <p>
-                          {p.name} · {p.dob}
+                          {p.title} {p.name} {p.family} · {p.dob} {p.phone}
                         </p>
                       ) : (
                         <div className="flex flex-wrap gap-3">
-                          {(['name', 'dob'] as const).map((k) => (
+                          {provider && (
+                            <label>
+                              Title
+                              <select
+                                required
+                                value={p.title ?? ''}
+                                onChange={(e) =>
+                                  setPeople(
+                                    people.map((x, j) =>
+                                      i === j ? { ...x, title: e.target.value } : x,
+                                    ),
+                                  )
+                                }
+                              >
+                                <option value="">Choose</option>
+                                {['mr', 'mrs', 'ms', 'miss', 'mstr'].map((v) => (
+                                  <option key={v} value={v}>
+                                    {v.toUpperCase()}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {(provider
+                            ? (['name', 'family', 'dob', 'phone'] as const)
+                            : (['name', 'dob'] as const)
+                          ).map((k) => (
                             <label key={k}>
-                              {k === 'name' ? 'Full name' : 'Date of birth'}
+                              {k === 'phone'
+                                ? 'Mobile with country code'
+                                : k === 'family'
+                                  ? 'Family name'
+                                  : k === 'name'
+                                    ? provider
+                                      ? 'Given names'
+                                      : 'Full name'
+                                    : 'Date of birth'}
                               <input
                                 required
                                 minLength={2}
                                 maxLength={100}
-                                type={k === 'name' ? 'text' : 'date'}
-                                value={p[k]}
+                                type={k === 'dob' ? 'date' : k === 'phone' ? 'tel' : 'text'}
+                                placeholder={k === 'phone' ? '+919876543210' : undefined}
+                                value={p[k] ?? ''}
                                 onChange={(e) =>
                                   setPeople(
                                     people.map((x, j) =>
@@ -602,25 +797,40 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
               {!selected.length && (
                 <p className="mt-4">Select a flight to see your fare breakdown.</p>
               )}
-              {selected.map((f) => (
-                <div className="my-5" key={f.from}>
-                  <p className="text-sm mb-2">
-                    {displayDate(f.date)} · {f.number}
-                  </p>
-                  <Route f={f} />
-                  <small>
-                    {f.airline} · {f.refundable ? 'Refundable' : 'Non-refundable'}
-                  </small>
-                </div>
-              ))}
+              {selected
+                .flatMap((f) => (f.inbound ? [f, f.inbound] : [f]))
+                .map((f) => (
+                  <div className="my-5" key={f.from}>
+                    <p className="text-sm mb-2">
+                      {displayDate(f.date)} · {f.number}
+                    </p>
+                    <Route f={f} />
+                    <small>
+                      {f.airline} ·{' '}
+                      {provider
+                        ? 'Airline rules apply'
+                        : f.refundable
+                          ? 'Refundable'
+                          : 'Non-refundable'}
+                    </small>
+                  </div>
+                ))}
               <hr className="my-4 border-slate-200" />
-              Base fare <b className="float-right">{sum('base')}</b>
-              <br />
-              Taxes <b className="float-right">{sum('tax')}</b>
+              {!provider && (
+                <>
+                  Base fare <b className="float-right">{sum('base')}</b>
+                  <br />
+                  Taxes <b className="float-right">{sum('tax')}</b>
+                </>
+              )}
               <p className="text-xl mt-4">
                 Total <b className="float-right">{sum('total')}</b>
               </p>
-              <small>Test payments only. No real ticket.</small>
+              <small>
+                {live
+                  ? 'Live payment. Confirmation depends on airline availability.'
+                  : 'Test payments only. No real ticket.'}
+              </small>
             </aside>
           </div>
         )}

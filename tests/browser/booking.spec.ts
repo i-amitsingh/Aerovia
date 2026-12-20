@@ -170,3 +170,52 @@ test('page responses rotate nonces and disallow framing', async ({ request }) =>
     expect((await request.get(path)).headers()['content-security-policy']).not.toBe(policy);
   }
 });
+
+test('airline round trip stays bundled through passenger review', async ({ page }) => {
+  const data = (data: unknown) => ({ json: { success: true, data } });
+  await page.route('**/api/v1/flights/mode', (r) => r.fulfill(data({ inventory: 'test' })));
+  await page.route('**/api/v1/flights/search', (r) => {
+    const trip = r.request().postDataJSON();
+    const flight = (from: string, to: string, date: string, number: string) => ({
+      id: 0,
+      airline: 'Sample Air',
+      number,
+      from,
+      to,
+      date,
+      start: 600,
+      minutes: 120,
+      total: 15000,
+      expires: new Date(Date.now() + 600000).toISOString(),
+      segments: [
+        {
+          from,
+          to,
+          depart: date + 'T10:00:00',
+          arrive: date + 'T12:00:00',
+          number,
+          operator: 'Sample Air',
+        },
+      ],
+    });
+    const outbound = flight('BLR', 'DEL', trip.departure, 'XX101');
+    const inbound = flight('DEL', 'BLR', trip.returning, 'XX102');
+    return r.fulfill(
+      data({ inventory: 'test', searchId: randomUUID(), legs: [[{ ...outbound, inbound }]] }),
+    );
+  });
+  await page.goto('/');
+  await page.getByLabel('Round trip').check();
+  await page.getByRole('button', { name: 'Search flights' }).click();
+  await expect(page.getByText(/Duffel test inventory/)).toBeVisible();
+  await expect(page.getByText(/DEL → BLR · XX102/)).toBeVisible();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByLabel('Title', { exact: false }).selectOption('ms');
+  await page.getByLabel('Given names').fill('Mira');
+  await page.getByLabel('Family name').fill('Shah');
+  await page.getByLabel('Date of birth').fill('1995-01-01');
+  await page.getByLabel('Mobile with country code').fill('+919999999999');
+  await page.getByRole('button', { name: 'Review booking' }).click();
+  await expect(page.getByText(/ms Mira Shah/)).toBeVisible();
+  await expect(page.getByText('₹15,000', { exact: true })).toBeVisible();
+});

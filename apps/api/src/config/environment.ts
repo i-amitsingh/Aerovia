@@ -9,10 +9,23 @@ const environment = z
       .string()
       .regex(/^[A-Za-z0-9_-]{32,128}$/)
       .optional(),
+    FLIGHT_MODE: z.enum(['mock', 'test', 'live']).default('mock'),
+    DUFFEL_TOKEN: z
+      .string()
+      .regex(/^duffel_(test|live)_[A-Za-z0-9_-]+$/)
+      .optional(),
+    DUFFEL_FX_CURRENCY: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .optional(),
+    DUFFEL_FX_INR: z.coerce.number().positive().max(10000).optional(),
+    DUFFEL_FX_UNTIL: z.iso.datetime().optional(),
+    ENABLE_LIVE_BOOKINGS: z.enum(['yes', 'no']).default('no'),
     RAZORPAY_KEY_ID: z
       .string()
-      .regex(/^rzp_test_[a-zA-Z0-9]+$/)
+      .regex(/^rzp_(test|live)_[a-zA-Z0-9]+$/)
       .optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().min(16).optional(),
     RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
     SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -22,6 +35,28 @@ const environment = z
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   })
+  .refine(
+    (e) => e.FLIGHT_MODE === 'mock' || e.DUFFEL_TOKEN?.startsWith('duffel_' + e.FLIGHT_MODE + '_'),
+    { path: ['DUFFEL_TOKEN'] },
+  )
+  .refine(
+    (e) =>
+      e.FLIGHT_MODE === 'live'
+        ? e.NODE_ENV === 'production' &&
+          e.ENABLE_LIVE_BOOKINGS === 'yes' &&
+          e.RAZORPAY_KEY_ID?.startsWith('rzp_live_')
+        : !e.RAZORPAY_KEY_ID?.startsWith('rzp_live_') &&
+          e.ENABLE_LIVE_BOOKINGS === 'no' &&
+          !e.DUFFEL_TOKEN?.startsWith('duffel_live_'),
+    { path: ['ENABLE_LIVE_BOOKINGS'] },
+  )
+  .refine(
+    (e) =>
+      [0, 3].includes(
+        [e.DUFFEL_FX_CURRENCY, e.DUFFEL_FX_INR, e.DUFFEL_FX_UNTIL].filter(Boolean).length,
+      ),
+    { path: ['DUFFEL_FX_INR'] },
+  )
   .refine((env) => !!env.RAZORPAY_KEY_ID === !!env.RAZORPAY_KEY_SECRET, {
     path: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'],
   })

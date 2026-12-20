@@ -1,3 +1,5 @@
+import { mode, person, reprice, searchAir, type Option } from './duffel';
+import { WebhooksController } from './webhook';
 import { PaymentsController } from './payments';
 import {
   BadRequestException,
@@ -20,6 +22,7 @@ import { RedisService } from '../../infrastructure/redis/redis.service';
 
 const count = z.number().int().min(0).max(9);
 const tripSchema = z.strictObject({
+  ages: z.array(z.number().int().min(0).max(11)).max(8).optional(),
   mode: z.literal('flight'),
   origin: z.string().regex(/^[A-Z]{3}$/),
   destination: z.string().regex(/^[A-Z]{3}$/),
@@ -32,7 +35,7 @@ const tripSchema = z.strictObject({
 });
 const order = z.strictObject({
   searchId: z.uuid(),
-  choices: z.array(count).min(1).max(2),
+  choices: z.array(z.number().int().min(0).max(49)).min(1).max(2),
   passengers: z
     .array(
       z.strictObject({
@@ -43,6 +46,9 @@ const order = z.strictObject({
           .max(100)
           .regex(/^[\p{L}][\p{L}\p{M} .'-]+$/u),
         dob: z.iso.date(),
+        family: z.string().max(80).optional(),
+        phone: z.string().max(16).optional(),
+        title: z.string().max(10).optional(),
       }),
     )
     .min(1)
@@ -100,6 +106,10 @@ class FlightsController {
     private db: PrismaService,
     private cache: RedisService,
   ) {}
+  @Get('flights/mode')
+  inventory() {
+    return { inventory: mode() };
+  }
   @Post('flights/search')
   async search(@Body() input: unknown) {
     const parsed = tripSchema.safeParse(input);
@@ -114,6 +124,28 @@ class FlightsController {
       t.adults + t.children + t.infants > 9
     )
       throw new BadRequestException('Invalid route, travel dates or passenger counts.');
+    if (mode() !== 'mock') {
+      const inventory = mode(),
+        searchId = randomUUID();
+      const options = await searchAir(t);
+      await this.cache.client.set(
+        'offers:' + searchId,
+        JSON.stringify({ trip: t, inventory, options }),
+        'EX',
+        900,
+      );
+      return {
+        inventory,
+        searchId,
+        legs: [
+          options.map((o) => ({
+            ...o.flights[0]!,
+            inbound: o.flights[1],
+            expires: o.offerExpires,
+          })),
+        ],
+      };
+    }
     // Only public airport metadata is shared. Recompute offers and expiry for each search.
     const key = 'aerovia:route:v1:' + [t.origin, t.destination].sort().join(':');
     const cached = await this.cache.client.get(key);
@@ -166,7 +198,53 @@ class FlightsController {
     if (previous) return previous;
     const raw = await this.cache.client.get('offers:' + searchId);
     if (!raw) throw new ConflictException('Fare expired. Please search again.');
-    const { trip: t, legs }: Offers = JSON.parse(raw);
+    const {
+      trip: t,
+      legs,
+      inventory = 'mock',
+      options,
+    }: Offers & { inventory?: string; options?: Option[] } = JSON.parse(raw);
+    if (inventory !== mode())
+      throw new ConflictException('Search again in the current inventory mode.');
+    if (options) {
+      const selected = options[choices[0]!];
+      if (
+        !selected ||
+        choices.length !== 1 ||
+        passengers.length !== t.adults + t.children + t.infants
+      )
+        throw new BadRequestException('Invalid flight selection.');
+      if (!person.array().safeParse(passengers).success)
+        throw new BadRequestException(
+          'Enter given and family names in Latin letters, title and international phone number.',
+        );
+      for (const [i, p] of passengers.entries()) {
+        const age =
+          Number(t.departure.slice(0, 4)) -
+          Number(p.dob.slice(0, 4)) -
+          Number(t.departure.slice(5) < p.dob.slice(5));
+        if (p.dob > today() || (i < t.adults ? age < 12 : age !== t.ages?.[i - t.adults]))
+          throw new BadRequestException('Check the age of passenger ' + (i + 1) + ' on departure.');
+      }
+      const { flights, offerId, offerDigest, offerExpires, total } = selected;
+      const latest = await reprice({ ...selected, inventory });
+      return this.db.booking.upsert({
+        where,
+        update: {},
+        create: {
+          reference: 'AV-' + randomUUID().slice(0, 13).toUpperCase(),
+          searchId,
+          userId,
+          inventory,
+          offerId,
+          offerDigest,
+          offerExpires: new Date(Math.min(Date.parse(offerExpires), Date.parse(latest.expires_at))),
+          total,
+          itinerary: { trip: t, flights },
+          passengers,
+        },
+      });
+    }
     if (legs.length !== choices.length || passengers.length !== t.adults + t.children + t.infants)
       throw new BadRequestException('Your trip details changed.');
     const flights = legs.map((list, i) => {
@@ -206,5 +284,8 @@ class FlightsController {
     });
   }
 }
-@Module({ imports: [AuthModule], controllers: [FlightsController, PaymentsController] })
+@Module({
+  imports: [AuthModule],
+  controllers: [FlightsController, PaymentsController, WebhooksController],
+})
 export class FlightsModule {}

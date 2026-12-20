@@ -45,3 +45,25 @@ it('rejects unsafe pool sizes, shared credentials and partial payment configurat
     expect(() => validateEnvironment({ ...local, ...override })).toThrow();
   }
 });
+
+it('requires explicit production opt-in and matching live credentials on both providers', () => {
+  const live = {
+    ...local,
+    WEB_ORIGIN: 'https://example.org',
+    NODE_ENV: 'production',
+    FLIGHT_MODE: 'live',
+    ENABLE_LIVE_BOOKINGS: 'yes',
+    DUFFEL_TOKEN: 'duffel_live_fixture',
+    RAZORPAY_KEY_ID: 'rzp_live_fixture',
+    RAZORPAY_KEY_SECRET: 'fixture',
+  };
+  expect(validateEnvironment(live).FLIGHT_MODE).toBe('live');
+  for (const override of [
+    { NODE_ENV: 'development' },
+    { ENABLE_LIVE_BOOKINGS: 'no' },
+    { DUFFEL_TOKEN: 'duffel_test_fixture' },
+    { FLIGHT_MODE: 'mock' },
+    { RAZORPAY_KEY_ID: 'rzp_test_fixture' },
+  ])
+    expect(() => validateEnvironment({ ...live, ...override })).toThrow();
+});

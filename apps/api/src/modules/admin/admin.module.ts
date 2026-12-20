@@ -171,6 +171,8 @@ class AdminController {
     const where: Prisma.BookingWhereInput = {
       OR: [
         { reference: match },
+        { pnr: match },
+        { supplierOrder: match },
         { user: { email: match } },
         { paymentId: match },
         { gatewayOrder: match },
@@ -188,6 +190,10 @@ class AdminController {
         orderBy: [{ createdAt: 'desc' }, { reference: 'asc' }],
         select: {
           reference: true,
+          inventory: true,
+          pnr: true,
+          supplierOrder: true,
+          tickets: true,
           status: true,
           createdAt: true,
           paidAt: true,
@@ -235,13 +241,21 @@ class AdminController {
  SELECT to_char("paidAt"+interval '330 minutes','YYYY-MM-DD') AS day,
  CASE WHEN reference LIKE 'CH-%' THEN 'Charter' ELSE 'Commercial' END AS kind,
  sum(total)::float8 AS gross, sum(CASE WHEN status='REFUNDED' THEN "refundAmount" ELSE 0 END)::float8 AS refund,count(*)::int AS count
- FROM bookings WHERE "paymentId" IS NOT NULL AND "paidAt" BETWEEN ${start} AND ${now} GROUP BY 1,2 ORDER BY 1,2`,
+ FROM bookings WHERE (inventory='live') = ${process.env.FLIGHT_MODE === 'live'} AND "paymentId" IS NOT NULL AND "paidAt" BETWEEN ${start} AND ${now} GROUP BY 1,2 ORDER BY 1,2`,
       this.db.user.count({ where: { verification: 'PENDING' } }),
       this.db.booking.count({ where: { status: { in: ['REFUND_PENDING', 'REFUND_FAILED'] } } }),
       this.db.user.count(),
       this.db.booking.count({ where: { createdAt: { gte: start, lte: now } } }),
     ]);
-    return { asOf: +now, series, pending, refunds, users, bookings };
+    return {
+      live: process.env.FLIGHT_MODE === 'live',
+      asOf: +now,
+      series,
+      pending,
+      refunds,
+      users,
+      bookings,
+    };
   }
 }
 @Module({ imports: [AuthModule, HealthModule], controllers: [AdminController, Applications] })

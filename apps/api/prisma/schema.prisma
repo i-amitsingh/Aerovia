@@ -64,25 +64,33 @@ model Airport {
 }
 
 model Booking {
-  depositFor   Quote?    @relation("deposit")
-  balanceFor   Quote?    @relation("balance")
-  reference    String    @id
-  status       String    @default("PENDING")
-  gatewayOrder String?   @unique
-  paymentId    String?   @unique
-  paidAt       DateTime?
-  refundId     String?   @unique
-  refundAmount Int       @default(0)
-  mailStatus   String    @default("NONE")
-  userId       String    @db.Uuid
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  searchId     String    @db.Uuid
-  itinerary    Json
-  passengers   Json
-  total        Int
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  inventory     String    @default("mock")
+  offerId       String?
+  offerDigest   String?
+  offerExpires  DateTime?
+  supplierOrder String?   @unique
+  pnr           String?
+  tickets       String[]  @default([])
+  depositFor    Quote?    @relation("deposit")
+  balanceFor    Quote?    @relation("balance")
+  reference     String    @id
+  status        String    @default("PENDING")
+  gatewayOrder  String?   @unique
+  paymentId     String?   @unique
+  paidAt        DateTime?
+  refundId      String?   @unique
+  refundAmount  Int       @default(0)
+  mailStatus    String    @default("NONE")
+  userId        String    @db.Uuid
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  searchId      String    @db.Uuid
+  itinerary     Json
+  passengers    Json
+  total         Int
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
 
   @@unique([userId, searchId])
+  @@index([pnr])
   @@index([userId, createdAt])
   @@index([status, reference])
   @@index([paidAt])

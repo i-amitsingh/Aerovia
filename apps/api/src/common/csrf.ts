@@ -1,6 +1,8 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import {
   CanActivate,
+  SetMetadata,
+  type RawBodyRequest,
   Controller,
   ExecutionContext,
   ForbiddenException,
@@ -13,6 +15,8 @@ import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 
+const signed = Symbol('razorpay');
+export const RazorpaySignature = () => SetMetadata(signed, true);
 const cookie = (secure: boolean) => (secure ? '__Host-csrf' : 'csrf');
 const valid = (value: unknown): value is string =>
   typeof value === 'string' && /^[\da-f]{64}$/.test(value);
@@ -39,7 +43,22 @@ export class CsrfGuard implements CanActivate {
   constructor(private readonly config: ConfigService) {}
 
   canActivate(context: ExecutionContext) {
-    const req = context.switchToHttp().getRequest<Request>();
+    const req = context.switchToHttp().getRequest<RawBodyRequest<Request>>();
+    if (Reflect.getMetadata(signed, context.getHandler())) {
+      const secret = this.config.get<string>('RAZORPAY_WEBHOOK_SECRET');
+      const signature = req.get('x-razorpay-signature');
+      if (
+        !secret ||
+        !req.rawBody ||
+        !valid(signature) ||
+        !timingSafeEqual(
+          Buffer.from(signature, 'hex'),
+          createHmac('sha256', secret).update(req.rawBody).digest(),
+        )
+      )
+        throw new ForbiddenException('Invalid provider signature.');
+      return true;
+    }
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
     const secure = this.config.get('NODE_ENV') === 'production';
     const origin = req.get('origin');

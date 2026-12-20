@@ -15,6 +15,7 @@
     "format": "prettier --write .",
     "test": "pnpm -r run test",
     "test:e2e": "pnpm --filter @aerovia/api run test:e2e",
+    "test:load": "node scripts/load.mjs",
     "test:production": "node scripts/production-smoke.mjs",
     "test:browser": "playwright test",
     "db:generate": "pnpm --filter @aerovia/api exec prisma generate",
