@@ -1,5 +1,7 @@
 # AeroVia
 
+[End-to-end project guide](docs/PROJECT.md) · [Third-party package inventory](docs/DEPENDENCIES.md) · [Deployment runbook](deploy/README.md)
+
 Phase 2 adds simulated commercial flight search and booking to the trip planner and customer accounts. Open [the web app](http://127.0.0.1:3000), choose **Sign up**, and create a customer account with a password of 12–128 characters. Reload the page to check the session. Select your name to view the account or log out.
 
 The **Flights** and **Private charter** tabs let you choose airports, dates and travellers. The airport picker uses a local list of 17 airports. You can preview a trip and save up to 20 plans under **My trips**. Plans stay in this browser across sign-outs and are visible to anyone using the same browser profile. Accounts and sessions are stored in PostgreSQL. Commercial reservations use simulated inventory by default. See Phase 7 for Duffel and Razorpay configuration.
