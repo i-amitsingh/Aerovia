@@ -1,0 +1,9 @@
+{
+  "moduleNameMapper": { "^pdfkit$": "<rootDir>/node_modules/pdfkit/js/pdfkit.standalone.js" },
+  "rootDir": "..",
+  "testRegex": ".*\\.e2e-spec\\.ts$",
+  "transform": { "^.+\\.ts$": "ts-jest" },
+  "testEnvironment": "node",
+  "watchman": false,
+  "testTimeout": 15000
+}

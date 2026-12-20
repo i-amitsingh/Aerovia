@@ -1,0 +1,91 @@
+.ops {
+  background: #f3f6fb;
+  min-height: 100vh;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.ops-inner {
+  max-width: 1180px;
+  margin: auto;
+  padding: 28px clamp(16px, 4vw, 48px) 64px;
+}
+.ops header {
+  color: #475b76;
+}
+.ops header a {
+  color: #115de7;
+  font-size: 19px;
+}
+.ops nav,
+.ops-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ops nav {
+  margin-bottom: 28px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #d8e0eb;
+}
+.ops-actions:not(:empty) {
+  margin-top: 16px;
+}
+.ops button,
+.ops input,
+.ops select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  border: 1px solid #d8e0eb;
+  border-radius: 10px;
+  padding: 10px 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ops button {
+  font-weight: 600;
+  color: #115de7;
+}
+.ops button:hover:not(:disabled),
+.ops button[aria-current],
+.ops form button:first-of-type {
+  background: #115de7;
+  color: white;
+}
+.ops article,
+.ops dialog {
+  padding: 22px;
+  border-radius: 16px;
+  background: white;
+  border: 1px solid #dce4ef;
+  min-width: 0;
+  color: #0b2145;
+}
+.ops dialog {
+  margin: auto;
+  width: min(420px, 92vw);
+}
+.ops dialog::backdrop {
+  background: #071e4280;
+}
+.ops h2 {
+  font-size: 19px;
+  font-weight: 700;
+  margin: 5px 0;
+}
+.ops p {
+  margin-top: 6px;
+  color: #435977;
+}
+.ops small {
+  color: #53647c;
+  font-size: 14px;
+}
+.ops [role='alert'] {
+  color: #ab2031;
+}
+.ops [role='status'] {
+  border-left: 4px solid #115de7;
+  margin-bottom: 14px;
+}

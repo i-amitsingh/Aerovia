@@ -1,0 +1,168 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+  OPERATOR
+  SUPPORT
+}
+
+model User {
+  suspended    Boolean    @default(false)
+  verification String     @default("NONE")
+  company      String?
+  certificate  String?
+  decision     String?
+  id           String     @id @default(uuid()) @db.Uuid
+  firstName    String     @map("first_name") @db.VarChar(100)
+  lastName     String     @map("last_name") @db.VarChar(100)
+  email        String     @unique @db.VarChar(254)
+  passwordHash String     @map("password_hash")
+  role         Role       @default(CUSTOMER)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sessions     Session[]
+  bookings     Booking[]
+  fleet        Aircraft[]
+  requests     Charter[]
+
+  @@index([verification, updatedAt])
+  @@map("users")
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String    @map("refresh_token_hash")
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Airport {
+  id          String @id @default(uuid()) @db.Uuid
+  iataCode    String @unique @map("iata_code") @db.Char(3)
+  name        String
+  city        String
+  countryCode String @map("country_code") @db.Char(2)
+  timezone    String
+
+  @@index([city])
+  @@map("airports")
+}
+
+model Booking {
+  depositFor   Quote?    @relation("deposit")
+  balanceFor   Quote?    @relation("balance")
+  reference    String    @id
+  status       String    @default("PENDING")
+  gatewayOrder String?   @unique
+  paymentId    String?   @unique
+  paidAt       DateTime?
+  refundId     String?   @unique
+  refundAmount Int       @default(0)
+  mailStatus   String    @default("NONE")
+  userId       String    @db.Uuid
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  searchId     String    @db.Uuid
+  itinerary    Json
+  passengers   Json
+  total        Int
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([userId, searchId])
+  @@index([userId, createdAt])
+  @@index([status, reference])
+  @@index([paidAt])
+  @@index([createdAt, reference])
+  @@map("bookings")
+}
+
+model Aircraft {
+  id        String      @id @default(uuid())
+  owner     String      @db.Uuid
+  manager   User        @relation(fields: [owner], references: [id])
+  operator  String
+  model     String
+  category  String
+  base      String
+  seats     Int
+  range     Int
+  rate      Int
+  amenities String
+  active    Boolean     @default(true)
+  blocks    Grounding[]
+  quotes    Quote[]
+
+  @@index([owner])
+}
+
+model Grounding {
+  id      String   @id @default(uuid())
+  planeId String
+  plane   Aircraft @relation(fields: [planeId], references: [id])
+  start   DateTime
+  end     DateTime
+
+  @@index([planeId, start])
+}
+
+model Charter {
+  id          String   @id @default(uuid()) @db.Uuid
+  customer    String   @db.Uuid
+  user        User     @relation(fields: [customer], references: [id], onDelete: Cascade)
+  origin      String
+  destination String
+  start       DateTime
+  end         DateTime
+  returning   Boolean
+  guests      Int
+  notes       String
+  preferred   String?
+  closed      Boolean  @default(false)
+  quotes      Quote[]
+  createdAt   DateTime @default(now())
+
+  @@index([customer])
+}
+
+model Quote {
+  id         String   @id @default(uuid())
+  requestId  String   @db.Uuid
+  request    Charter  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  planeId    String
+  plane      Aircraft @relation(fields: [planeId], references: [id])
+  price      Int
+  terms      String
+  expires    DateTime
+  depositRef String?  @unique
+  deposit    Booking? @relation("deposit", fields: [depositRef], references: [reference])
+  balanceRef String?  @unique
+  balance    Booking? @relation("balance", fields: [balanceRef], references: [reference])
+
+  @@unique([requestId, planeId])
+  @@index([planeId])
+}
+
+model AdminEvent {
+  id        String   @id @default(uuid())
+  actor     String
+  target    String
+  action    String
+  detail    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

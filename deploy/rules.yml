@@ -1,0 +1,22 @@
+groups:
+  - name: aerovia
+    rules:
+      - alert: ApiUnavailable
+        expr: absent(up{job="aerovia"}) or up{job="aerovia"} == 0
+        for: 1m
+        labels: { severity: critical }
+      - alert: ElevatedServerErrors
+        expr: sum(rate(aerovia_http_requests_total{outcome="server"}[5m])) / sum(rate(aerovia_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+      - alert: SlowRequests
+        expr: histogram_quantile(0.95, sum by (le) (rate(aerovia_http_duration_seconds_bucket[5m]))) > 2
+        for: 5m
+        labels: { severity: warning }
+      - alert: PaymentPollingErrors
+        expr: increase(aerovia_poll_failures_total[10m]) > 0
+        labels: { severity: warning }
+      - alert: DependencyUnavailable
+        expr: aerovia_dependency_up == 0
+        for: 1m
+        labels: { severity: critical }

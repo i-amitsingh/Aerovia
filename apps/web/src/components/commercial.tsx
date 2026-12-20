@@ -1,0 +1,630 @@
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Plane, ArrowLeft, CreditCard } from 'lucide-react';
+import { airport, travellers, displayDate, type Trip } from '@/lib/trip';
+import { currentUser, useSession } from '@/lib/auth';
+import { usePanel } from '@/lib/panel';
+
+type Flight = {
+  id: number;
+  airline: string;
+  number: string;
+  date: string;
+  from: string;
+  to: string;
+  start: number;
+  minutes: number;
+  via: string | null;
+  base: number;
+  tax: number;
+  total: number;
+  refundable: boolean;
+};
+type Search = { searchId: string; legs: Flight[][] };
+type Passenger = { name: string; dob: string };
+export type Booking = {
+  status: string;
+  mailStatus: string;
+  paymentId?: string;
+  refundAmount: number;
+  refundId?: string;
+  userId: string;
+  reference: string;
+  total: number;
+  passengers: Passenger[];
+  itinerary: { trip: Trip; flights: Flight[] };
+};
+const money = (value: number) => '₹' + value.toLocaleString('en-IN');
+const time = (n: number) =>
+  String(Math.floor(n / 60) % 24).padStart(2, '0') +
+  ':' +
+  String(n % 60).padStart(2, '0') +
+  (n >= 1440 ? ' +1' : '');
+export async function api<T>(path: string, payload?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (payload) {
+    const csrf = await fetch('/api/v1/auth/csrf').then((r) => r.json());
+    if (!csrf.success) throw Error(csrf.message);
+    headers['x-csrf-token'] = csrf.data.token;
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch('/api/v1/' + path, {
+    signal: AbortSignal.timeout(45000),
+    method: payload ? 'POST' : 'GET',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.success) {
+    const id = response.headers.get('x-request-id');
+    const msg =
+      response.status === 429
+        ? 'Too many requests. Please wait a minute.'
+        : result?.message || 'Service unavailable. Check your booking status before retrying.';
+    throw Error(msg + (id && response.status >= 500 ? ' Reference ' + id : ''));
+  }
+  return result.data;
+}
+function Route({ f }: { f: Flight }) {
+  return (
+    <div className="flex items-center gap-4 justify-between">
+      <strong>
+        {time(f.start)}
+        <small className="block">{f.from}</small>
+      </strong>
+      <div className="text-center text-xs text-slate-600">
+        {Math.floor(f.minutes / 60)}h {f.minutes % 60}m
+        <div className="border-t border-blue-300 my-1" />
+        {f.via ? '1 stop · ' + f.via : 'Non-stop'}
+      </div>
+      <strong>
+        {time(f.start + f.minutes)}
+        <small className="block">{f.to}</small>
+      </strong>
+    </div>
+  );
+}
+type Order = { key?: string; amount: number; order_id: string };
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+async function checkout(order: Order) {
+  if (!window.Razorpay)
+    await new Promise<void>((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      tag.onload = () => resolve();
+      tag.onerror = () => reject(Error('Checkout unavailable. Try again.'));
+      document.head.appendChild(tag);
+    });
+  return new Promise<object>((resolve, reject) => {
+    const Razorpay = window.Razorpay!;
+    new Razorpay({
+      ...order,
+      name: 'AeroVia · Test booking',
+      currency: 'INR',
+      handler: resolve,
+      modal: {
+        ondismiss: () => reject(Error('Checkout closed. Check payment status before retrying.')),
+      },
+    }).open();
+  });
+}
+export function Payment({
+  booking,
+  charter,
+}: {
+  booking: Booking;
+  charter?: 'advance' | 'balance';
+}) {
+  const cache = useQueryClient();
+  const [demo, setDemo] = useState(false);
+  const [cancel, setCancel] = useState(false);
+  const path = 'bookings/' + booking.reference + '/';
+  const detail = useQuery({
+    queryKey: ['payment', booking.userId, booking.reference],
+    initialData: booking,
+    queryFn: () => api<Booking>(path + 'sync', {}),
+    refetchOnMount: 'always',
+    refetchInterval: (q) => (q.state.data?.status === 'REFUND_PENDING' ? 15000 : false),
+    retry: false,
+  });
+  const b = detail.data;
+  const mutation = useMutation({
+    mutationFn: async (action: string) => {
+      if (action === 'order') {
+        const order = await api<Order>(path + 'order', {});
+        if (!order.key) {
+          setDemo(true);
+          return;
+        }
+        return api<Booking>(path + 'verify', await checkout(order));
+      }
+      if (action === 'success' || action === 'failure')
+        return api<Booking>(path + 'verify', { result: action });
+      return api<Booking>(path + action, {});
+    },
+    onSuccess: async (data) => {
+      if (!data) return;
+      setDemo(false);
+      setCancel(false);
+      await cache.cancelQueries({ queryKey: ['payment', b.userId, b.reference] });
+      cache.setQueryData(['payment', b.userId, b.reference], data);
+      void cache.invalidateQueries({ queryKey: ['bookings'] });
+      void cache.invalidateQueries({ queryKey: ['charter'] });
+    },
+  });
+  const pending = b.status === 'PENDING',
+    paid = b.status === 'PAID';
+  const refund = paid
+    ? b.itinerary.flights.reduce((n, f) => n + (f.refundable ? f.total : 0), 0)
+    : 0;
+  const labels: Record<string, string> = {
+    PAID: 'Test payment confirmed',
+    PENDING: 'Awaiting payment',
+    CANCELLED: 'Booking cancelled',
+    REFUNDED: 'Booking cancelled · Refunded',
+    REFUND_PENDING: 'Cancelled · Refund pending',
+    REFUND_FAILED: 'Refund failed · Contact support',
+    LEGACY: 'Legacy demo booking',
+  };
+  return (
+    <fieldset
+      disabled={mutation.isPending}
+      className="grid gap-3 rounded-xl bg-slate-50 border border-slate-200 p-4 text-sm"
+    >
+      <strong className="text-lg">{labels[b.status]}</strong>
+      {pending && !demo && (
+        <button className="primary-btn" onClick={() => mutation.mutate('order')}>
+          Pay {money(b.total)} · Test mode
+        </button>
+      )}
+      {pending && demo && (
+        <>
+          <p>Local payment simulator · No money moves.</p>
+          <button className="primary-btn" onClick={() => mutation.mutate('success')}>
+            Simulate success
+          </button>
+          <button onClick={() => mutation.mutate('failure')}>Simulate decline</button>
+        </>
+      )}
+      {b.paymentId && (
+        <>
+          <p className="break-all">Payment · {b.paymentId}</p>
+          {b.refundAmount > 0 && (
+            <p>
+              Refund · {money(b.refundAmount)} {b.refundId}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-4 text-blue-700 font-semibold">
+            {paid && (
+              <a href={'/api/v1/' + path + 'documents/ticket'} download>
+                E-ticket PDF
+              </a>
+            )}
+            <a href={'/api/v1/' + path + 'documents/invoice'} download>
+              Invoice PDF
+            </a>
+            <a href={'/api/v1/' + path + 'documents/email'} download>
+              Download email
+            </a>
+          </div>
+          <p>
+            {b.mailStatus === 'SENT'
+              ? 'Email submitted to mail server.'
+              : b.mailStatus === 'PREVIEW'
+                ? 'Email preview only · SMTP not configured.'
+                : 'Email ' + b.mailStatus.toLowerCase()}
+          </p>
+          {['FAILED', 'QUEUED'].includes(b.mailStatus) && (
+            <button onClick={() => mutation.mutate('email')}>Retry email</button>
+          )}
+        </>
+      )}
+      {(pending || b.status === 'REFUND_PENDING') && (
+        <button onClick={() => mutation.mutate('sync')}>Check status</button>
+      )}
+      {(!charter || (pending && charter === 'advance')) &&
+        (paid || pending) &&
+        (!cancel ? (
+          <button className="text-red-700" onClick={() => setCancel(true)}>
+            Cancel booking
+          </button>
+        ) : (
+          <>
+            <p>
+              Cancel all flights? Refund: {money(refund)}. Only refundable legs qualify before
+              departure.
+            </p>
+            <button
+              className="secondary-btn text-red-700"
+              onClick={() => mutation.mutate('cancel')}
+            >
+              Confirm cancellation
+            </button>
+            <button onClick={() => setCancel(false)}>Keep booking</button>
+          </>
+        ))}
+      {mutation.isPending && <p>Processing…</p>}
+      {(mutation.error || detail.error) && (
+        <p role="alert" className="text-red-700">
+          {(mutation.error || detail.error)?.message}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+function Receipt({ booking: b }: { booking: Booking }) {
+  return (
+    <div className="grid gap-3 py-3">
+      <strong>Mock booking · {b.reference}</strong>
+      {b.itinerary.flights.map((f) => (
+        <div key={f.from}>
+          <p className="text-sm mb-2">
+            {displayDate(f.date)} · {f.airline} {f.number} · IST
+          </p>
+          <Route f={f} />
+        </div>
+      ))}
+      <p>
+        {b.passengers.map((p) => p.name).join(', ')} · {b.itinerary.trip.cabin}
+      </p>
+      <b>Total {money(b.total)}</b>
+      <Payment booking={b} />
+    </div>
+  );
+}
+function HistoryRow({ booking: b }: { booking: Booking }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="py-3 border-b border-slate-200"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        {b.itinerary.trip.origin} → {b.itinerary.trip.destination} · {b.reference} ·{' '}
+        {b.status.replaceAll('_', ' ').toLowerCase()}
+      </summary>
+      {open && <Receipt booking={b} />}
+    </details>
+  );
+}
+export function History() {
+  const { data: user } = useSession();
+  const history = useQuery({
+    queryKey: ['bookings', user?.id],
+    queryFn: () => api<Booking[]>('bookings'),
+    enabled: !!user,
+    retry: false,
+  });
+  if (!user) return <p>Log in to view your flight bookings.</p>;
+  return (
+    <div className="my-4">
+      <h3 className="font-bold">Flight bookings</h3>
+      {history.isPending
+        ? 'Loading…'
+        : history.error
+          ? history.error.message
+          : history.data.length === 0
+            ? 'No bookings yet.'
+            : history.data.map((b) => <HistoryRow booking={b} key={b.reference} />)}
+    </div>
+  );
+}
+export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
+  const show = usePanel((s) => s.show);
+  const { data: user } = useSession();
+  const cache = useQueryClient();
+  const search = useQuery({
+    queryKey: ['flights', trip],
+    queryFn: () => api<Search>('flights/search', trip),
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const [selected, setSelected] = useState<Flight[]>([]);
+  const [review, setReview] = useState(false);
+  const [airline, setAirline] = useState('');
+  const [direct, setDirect] = useState(false);
+  const [max, setMax] = useState('');
+  const [period, setPeriod] = useState('');
+  const [flex, setFlex] = useState(false);
+  const [sort, setSort] = useState<'total' | 'minutes' | 'start'>('total');
+  const [people, setPeople] = useState<Passenger[]>(() =>
+    Array.from({ length: trip.adults + trip.children + trip.infants }, () => ({
+      name: '',
+      dob: '',
+    })),
+  );
+  const booking = useMutation({
+    mutationFn: async () => {
+      const account = await currentUser(new AbortController().signal);
+      if (!account || account.id !== user?.id) {
+        cache.setQueryData(['session'], account);
+        throw Error('Your account changed. Please sign in and review again.');
+      }
+      return api<Booking>('bookings', {
+        searchId: search.data?.searchId,
+        choices: selected.map((f) => f.id),
+        passengers: people,
+      });
+    },
+    onSuccess: () => cache.invalidateQueries({ queryKey: ['bookings'] }),
+  });
+  const leg = search.data?.legs[selected.length];
+  const offered = (leg ?? []).filter(
+    (f) =>
+      !selected.length ||
+      trip.returning !== trip.departure ||
+      f.start >= selected[0].start + selected[0].minutes + 60,
+  );
+  const list = offered
+    .filter(
+      (f) =>
+        (!airline || airline === f.airline) &&
+        (!direct || !f.via) &&
+        (!flex || f.refundable) &&
+        (!max || f.total <= Number(max)) &&
+        (!period || Math.floor(f.start / 360) === Number(period)),
+    )
+    .sort((a, b) => a[sort] - b[sort]);
+  const sum = (field: 'base' | 'tax' | 'total') =>
+    money(selected.reduce((s, f) => s + f[field], 0));
+  function back() {
+    booking.reset();
+    if (review) setReview(false);
+    else if (selected.length) setSelected(selected.slice(0, -1));
+    else edit();
+  }
+  if (booking.data && user?.id === booking.data.userId)
+    return (
+      <main className="market">
+        <section className="ticket max-w-xl mx-auto">
+          <CreditCard size={42} className="text-green-600" />
+          <h2>Booking details</h2>
+          <p>This simulation does not issue a travel ticket.</p>
+          <Receipt booking={booking.data} />
+          <button className="primary-btn" onClick={edit}>
+            Plan another trip
+          </button>
+        </section>
+      </main>
+    );
+  return (
+    <main className="market">
+      <div className="wrap">
+        <div className="flex justify-between mb-5">
+          <button disabled={booking.isPending} onClick={back} className="flex items-center gap-2">
+            <ArrowLeft size={17} />
+            {review ? 'Edit passengers' : selected.length ? 'Change flight' : 'Edit search'}
+          </button>
+          <button onClick={() => show('preview')}>Save trip</button>
+        </div>
+        <h2>
+          {airport(trip.origin).city} {trip.returning ? '↔' : '→'} {airport(trip.destination).city}
+        </h2>
+        <p>
+          {displayDate(trip.departure)} {trip.returning && ' – ' + displayDate(trip.returning)} ·{' '}
+          {travellers(trip)} · {trip.cabin}
+        </p>
+        <p className="text-sm text-blue-700 mt-2 mb-6">
+          Simulated inventory · All times in IST · Fares for all travellers valid for 15 minutes
+        </p>
+        {search.isPending ? (
+          <p>Finding flights…</p>
+        ) : search.error ? (
+          <p role="alert">
+            {search.error.message} <button onClick={() => search.refetch()}>Retry</button>
+          </p>
+        ) : (
+          <div className="market-grid">
+            <section>
+              {leg ? (
+                <>
+                  <h3>
+                    {selected.length ? 'Choose return' : 'Choose departure'} · {list.length} flights
+                  </h3>
+                  <div className="filters">
+                    <select
+                      aria-label="Departure time"
+                      value={period}
+                      onChange={(e) => setPeriod(e.target.value)}
+                    >
+                      <option value="">Any departure</option>
+                      <option value="1">Morning</option>
+                      <option value="2">Afternoon</option>
+                      <option value="3">Evening</option>
+                    </select>
+                    <input
+                      className="bg-white rounded-lg border border-slate-300 p-2 w-36"
+                      aria-label="Maximum price"
+                      type="number"
+                      min="0"
+                      placeholder="Max fare (₹)"
+                      value={max}
+                      onChange={(e) => setMax(e.target.value)}
+                    />
+                    <select
+                      aria-label="Sort flights"
+                      value={sort}
+                      onChange={(e) => setSort(e.target.value as typeof sort)}
+                    >
+                      <option value="total">Cheapest first</option>
+                      <option value="minutes">Fastest first</option>
+                      <option value="start">Earliest first</option>
+                    </select>
+                    <select
+                      aria-label="Airline"
+                      value={airline}
+                      onChange={(e) => setAirline(e.target.value)}
+                    >
+                      <option value="">All airlines</option>
+                      {[...new Set(leg.map((f) => f.airline))].map((a) => (
+                        <option key={a}>{a}</option>
+                      ))}
+                    </select>
+                    <label>
+                      <input type="checkbox" checked={direct} onChange={() => setDirect(!direct)} />{' '}
+                      Non-stop
+                    </label>
+                    <label>
+                      <input type="checkbox" checked={flex} onChange={() => setFlex(!flex)} />{' '}
+                      Refundable
+                    </label>
+                  </div>
+                  {!list.length && <p>No matching flights. Change filters, times or dates.</p>}
+                  {list.map((f) => (
+                    <article className="ticket" key={f.id}>
+                      <div className="flight-row">
+                        <div>
+                          <b>{f.airline}</b>
+                          <small className="block">{f.number}</small>
+                        </div>
+                        <Route f={f} />
+                        <div>
+                          <b>{money(f.total)}</b>
+                          <small className="block">
+                            {f.refundable ? 'Refundable' : 'Non-refundable'}
+                          </small>
+                        </div>
+                        <button
+                          className="primary-btn"
+                          onClick={() => {
+                            setSelected([...selected, f]);
+                            setAirline('');
+                            setFlex(false);
+                            setMax('');
+                            setPeriod('');
+                            setDirect(false);
+                            window.scrollTo(0, 0);
+                          }}
+                        >
+                          Select
+                        </button>
+                      </div>
+                      <details className="text-sm mt-4">
+                        <summary>Fare details</summary>Base {money(f.base)} + taxes {money(f.tax)} ·
+                        7 kg cabin and 15 kg checked baggage per seated passenger.{' '}
+                        {f.refundable
+                          ? 'Refundable before departure.'
+                          : 'No refund after confirmation.'}
+                      </details>
+                    </article>
+                  ))}
+                </>
+              ) : (
+                <form
+                  className="ticket"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!review) setReview(true);
+                    else if (user) booking.mutate();
+                    else show('login');
+                  }}
+                >
+                  <h3>{review ? 'Review booking' : 'Passenger details'}</h3>
+                  <p className="text-sm my-3">
+                    Use fictional details for this demo. Ages at departure: adult 12+, child 2–11,
+                    infant under 2.
+                  </p>
+                  {people.map((p, i) => (
+                    <fieldset key={i} className="mb-5">
+                      <legend className="font-bold mb-2">
+                        {i + 1}.{' '}
+                        {i < trip.adults
+                          ? 'Adult'
+                          : i < trip.adults + trip.children
+                            ? 'Child'
+                            : 'Infant'}
+                      </legend>
+                      {review ? (
+                        <p>
+                          {p.name} · {p.dob}
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-3">
+                          {(['name', 'dob'] as const).map((k) => (
+                            <label key={k}>
+                              {k === 'name' ? 'Full name' : 'Date of birth'}
+                              <input
+                                required
+                                minLength={2}
+                                maxLength={100}
+                                type={k === 'name' ? 'text' : 'date'}
+                                value={p[k]}
+                                onChange={(e) =>
+                                  setPeople(
+                                    people.map((x, j) =>
+                                      i === j ? { ...x, [k]: e.target.value } : x,
+                                    ),
+                                  )
+                                }
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </fieldset>
+                  ))}
+                  {review && user && <p className="mb-4">Account · {user.email}</p>}
+                  {booking.error && (
+                    <p role="alert" className="text-red-700 my-3">
+                      {booking.error.message}{' '}
+                      <button type="button" onClick={edit}>
+                        Start over
+                      </button>
+                    </p>
+                  )}
+                  <button className="primary-btn" disabled={booking.isPending}>
+                    {!review
+                      ? 'Review booking'
+                      : !user
+                        ? 'Log in to confirm'
+                        : booking.isPending
+                          ? 'Confirming…'
+                          : 'Continue to payment'}
+                  </button>
+                  {review && !user && (
+                    <button className="ml-4" type="button" onClick={() => show('register')}>
+                      Sign up
+                    </button>
+                  )}
+                </form>
+              )}
+            </section>
+            <aside className="ticket">
+              <h3 className="flex gap-2 items-center">
+                <Plane size={20} /> Your itinerary
+              </h3>
+              {!selected.length && (
+                <p className="mt-4">Select a flight to see your fare breakdown.</p>
+              )}
+              {selected.map((f) => (
+                <div className="my-5" key={f.from}>
+                  <p className="text-sm mb-2">
+                    {displayDate(f.date)} · {f.number}
+                  </p>
+                  <Route f={f} />
+                  <small>
+                    {f.airline} · {f.refundable ? 'Refundable' : 'Non-refundable'}
+                  </small>
+                </div>
+              ))}
+              <hr className="my-4 border-slate-200" />
+              Base fare <b className="float-right">{sum('base')}</b>
+              <br />
+              Taxes <b className="float-right">{sum('tax')}</b>
+              <p className="text-xl mt-4">
+                Total <b className="float-right">{sum('total')}</b>
+              </p>
+              <small>Test payments only. No real ticket.</small>
+            </aside>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

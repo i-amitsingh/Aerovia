@@ -1,0 +1,119 @@
+name: aerovia-production
+x-service: &service
+  restart: unless-stopped
+  security_opt: ['no-new-privileges:true']
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: '3'}
+x-node: &node
+  <<: *service
+  init: true
+  cap_drop: [ALL]
+  stop_grace_period: 60s
+  mem_limit: 768m
+services:
+  postgres:
+    <<: *service
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: aerovia
+      POSTGRES_DB: aerovia
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?missing}
+      APP_PASSWORD: ${APP_PASSWORD:?missing}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL','pg_isready -h 127.0.0.1 -U aerovia -d aerovia']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    <<: *service
+    image: redis:7.4-alpine
+    environment:
+      REDIS_PASSWORD: ${CACHE_PASSWORD:?missing}
+    command: [sh, -ec, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction']
+    volumes: ['cache:/data']
+    healthcheck:
+      test: ['CMD-SHELL','REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build: {context: "..", target: migrate}
+    environment:
+      DATABASE_URL: postgresql://aerovia:${DB_PASSWORD:?missing}@postgres:5432/aerovia
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    <<: *node
+    build: {context: "..", target: api}
+    environment:
+      WEB_ORIGIN: https://${SITE_HOST:?missing}
+      TRUSTED_PROXY_IP: 172.29.54.2
+      DATABASE_URL: postgresql://aerovia_app:${APP_PASSWORD:?missing}@postgres:5432/aerovia
+      REDIS_URL: redis://:${CACHE_PASSWORD:?missing}@redis:6379/0
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-8}
+      JWT_SECRET: ${JWT_SECRET:?missing}
+      METRICS_TOKEN: ${METRICS_TOKEN:?missing}
+      RAZORPAY_KEY_ID:
+      RAZORPAY_KEY_SECRET:
+      SMTP_URL:
+      MAIL_FROM:
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD,node,-e,"fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
+  web:
+    <<: *node
+    build: {context: "..", target: web}
+    healthcheck:
+      test: [CMD,node,-e,"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+  edge:
+    <<: *service
+    image: caddy:2-alpine
+    environment:
+      SITE_HOST: ${SITE_HOST:?missing}
+    networks:
+      default:
+        ipv4_address: 172.29.54.2
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+    depends_on:
+      web: {condition: service_healthy}
+      api: {condition: service_healthy}
+  monitoring:
+    <<: *service
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:9090:9090"]
+    environment:
+      TOKEN: ${METRICS_TOKEN:?missing}
+    entrypoint: [/bin/sh,-ec]
+    command:
+      - 'umask 077; printf "%s" "$$TOKEN" >/tmp/metrics-token; unset TOKEN; exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=15d'
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./rules.yml:/etc/prometheus/rules.yml:ro
+      - metrics:/prometheus
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.54.0/24
+          ip_range: 172.29.54.128/25
+volumes:
+  db:
+  cache:
+  metrics:
+  tls:

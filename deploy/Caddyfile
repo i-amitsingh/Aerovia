@@ -1,0 +1,37 @@
+{$SITE_HOST} {
+  encode zstd gzip
+  header {
+    -Server
+    Strict-Transport-Security "max-age=31536000"
+  }
+  request_body {
+    max_size 100KB
+  }
+  @private path /internal/* /api/v1/health* /api/docs*
+  respond @private 404
+  handle /api/v1/* {
+    reverse_proxy {
+      dynamic a {
+        name api
+        port 4000
+        refresh 5s
+      }
+      lb_policy least_conn
+      header_up X-Forwarded-For {remote_host}
+      transport http {
+        dial_timeout 3s
+        response_header_timeout 40s
+      }
+    }
+  }
+  handle {
+    reverse_proxy {
+      dynamic a {
+        name web
+        port 3000
+        refresh 5s
+      }
+      lb_policy least_conn
+    }
+  }
+}
