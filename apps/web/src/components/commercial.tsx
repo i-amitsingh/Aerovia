@@ -1,3 +1,4 @@
+import { FilterSelect } from './filter-select';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -656,20 +657,21 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                     · {list.length} flights
                   </h3>
                   <div className="filters" role="group" aria-label="Flight filters">
-                    <label className="filter-field">
+                    <div className="filter-field">
                       <span>Departure</span>
-                      <select
-                        aria-label="Departure time"
+                      <FilterSelect
+                        label="Departure time"
                         value={period}
-                        onChange={(e) => setPeriod(e.target.value)}
-                      >
-                        <option value="">Any departure</option>
-                        <option value="1">Morning</option>
-                        <option value="2">Afternoon</option>
-                        <option value="3">Evening</option>
-                      </select>
-                    </label>
-                    <label className="filter-field">
+                        onChange={setPeriod}
+                        options={[
+                          { value: '', label: 'Any departure' },
+                          { value: '1', label: 'Morning' },
+                          { value: '2', label: 'Afternoon' },
+                          { value: '3', label: 'Evening' },
+                        ]}
+                      />
+                    </div>
+                    <div className="filter-field">
                       <span>Maximum fare</span>
                       <input
                         className="fare-filter"
@@ -680,32 +682,35 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                         value={max}
                         onChange={(e) => setMax(e.target.value)}
                       />
-                    </label>
-                    <label className="filter-field">
+                    </div>
+                    <div className="filter-field">
                       <span>Sort by</span>
-                      <select
-                        aria-label="Sort flights"
+                      <FilterSelect
+                        label="Sort flights"
                         value={sort}
-                        onChange={(e) => setSort(e.target.value as typeof sort)}
-                      >
-                        <option value="total">Cheapest first</option>
-                        <option value="minutes">Fastest first</option>
-                        <option value="start">Earliest first</option>
-                      </select>
-                    </label>
-                    <label className="filter-field">
+                        onChange={(value) => setSort(value as typeof sort)}
+                        options={[
+                          { value: 'total', label: 'Cheapest first' },
+                          { value: 'minutes', label: 'Fastest first' },
+                          { value: 'start', label: 'Earliest first' },
+                        ]}
+                      />
+                    </div>
+                    <div className="filter-field">
                       <span>Airline</span>
-                      <select
-                        aria-label="Airline"
+                      <FilterSelect
+                        label="Airline"
                         value={airline}
-                        onChange={(e) => setAirline(e.target.value)}
-                      >
-                        <option value="">All airlines</option>
-                        {[...new Set(leg.map((f) => f.airline))].map((a) => (
-                          <option key={a}>{a}</option>
-                        ))}
-                      </select>
-                    </label>
+                        onChange={setAirline}
+                        options={[
+                          { value: '', label: 'All airlines' },
+                          ...[...new Set(leg.map((f) => f.airline))].map((a) => ({
+                            value: a,
+                            label: a,
+                          })),
+                        ]}
+                      />
+                    </div>
                     <label>
                       <input type="checkbox" checked={direct} onChange={() => setDirect(!direct)} />{' '}
                       Non-stop
