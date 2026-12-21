@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: aerovia-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --global pnpm@11.25.0 && pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @aerovia/api build
+    startCommand: pnpm --filter @aerovia/api start
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: NODE_VERSION
+        value: 22.18.0
+      - key: NODE_ENV
+        value: production
+      - key: BIND_ADDRESS
+        value: 0.0.0.0
+      - key: DB_POOL_SIZE
+        value: '3'
+      - key: FLIGHT_MODE
+        value: mock
+      - key: ENABLE_LIVE_BOOKINGS
+        value: 'no'
+      - key: JWT_SECRET
+        sync: false
+      - key: METRICS_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false

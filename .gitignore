@@ -31,3 +31,5 @@ secrets/
 credentials.json
 service-account*.json
 !/.env.example
+
+.netlify/
