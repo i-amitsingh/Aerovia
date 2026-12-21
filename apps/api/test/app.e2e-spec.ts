@@ -337,9 +337,15 @@ describe('HTTP API with Postgres and Redis', () => {
         (await db.booking.findUniqueOrThrow({ where: { reference: winner.depositRef } })).total,
       ).toBe(100000);
       await write(customer, 'charter/quotes/' + winner.id + '/balance').expect(409);
+      await write(op, 'operator/aircraft/' + planeId + '/remove').expect(409);
+      await write(customer, 'operator/aircraft/' + planeId + '/remove').expect(403);
       await block().expect(409);
       await write(customer, 'bookings/' + winner.depositRef + '/cancel').expect(201);
       await block().expect(201);
+      await write(op, 'operator/aircraft/' + planeId + '/remove').expect(201);
+      expect((await db.aircraft.findUniqueOrThrow({ where: { id: planeId } })).active).toBe(false);
+      const dashboard = await http().get('/api/v1/operator').set('Cookie', cookies(op)).expect(200);
+      expect(dashboard.body.data.fleet.some((p: { id: string }) => p.id === planeId)).toBe(false);
     } finally {
       await db.user.delete({ where: { id: customer.body.data.user.id } });
       await db.grounding.deleteMany({ where: { plane: { owner } } });

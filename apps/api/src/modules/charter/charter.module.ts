@@ -272,7 +272,10 @@ class OperatorController {
   @Get()
   async dashboard(@Req() a: Actor) {
     const owner = a.user.id;
-    const fleet = await this.db.aircraft.findMany({ where: { owner }, include: { blocks: true } });
+    const fleet = await this.db.aircraft.findMany({
+      where: { owner, active: true },
+      include: { blocks: true },
+    });
     const status = { select: { reference: true, status: true, total: true } };
     const requests = await this.db.charter.findMany({
       where: {
@@ -315,6 +318,21 @@ class OperatorController {
     });
     return this.db.aircraft.create({
       data: { ...data, operator: owner.company ?? data.operator, owner: a.user.id },
+    });
+  }
+  @Post('aircraft/:id/remove')
+  removeAircraft(@Req() a: Actor, @Param('id') id: string) {
+    return this.db.$transaction(async (tx) => {
+      await lockPlane(tx, id, a.user.id);
+      const reservation = await tx.quote.findFirst({
+        where: { planeId: id, deposit: active, request: { end: { gt: new Date() } } },
+      });
+      if (reservation)
+        throw new ConflictException(
+          'This aircraft has an active reservation. Complete or cancel it before deleting.',
+        );
+      await tx.aircraft.update({ where: { id }, data: { active: false } });
+      return { removed: true };
     });
   }
   @Post('aircraft/:id/blocks')

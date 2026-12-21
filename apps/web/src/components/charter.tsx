@@ -214,6 +214,7 @@ export function Requests({ expand = false }: { expand?: boolean }) {
   );
 }
 function Operator() {
+  const [deleting, setDeleting] = useState<string | null>(null);
   const { data: user } = useSession();
   const query = useQuery({
     queryKey: ['charter', 'operator', user?.id],
@@ -350,6 +351,49 @@ function Operator() {
                     Reserved {stamp(r.start)} – {stamp(r.end)}
                   </p>
                 ))}
+              {deleting === p.id ? (
+                <div
+                  className="my-4 rounded-xl border border-red-200 bg-red-50 p-4"
+                  role="group"
+                  aria-label="Confirm aircraft deletion"
+                >
+                  <p>
+                    Delete {p.model} from your fleet? It will be removed from the catalogue. Booking
+                    history will be kept.
+                  </p>
+                  <div className="flex gap-3 mt-3">
+                    <button
+                      className="secondary-btn text-red-700"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate(
+                          { path: 'operator/aircraft/' + p.id + '/remove' },
+                          { onSuccess: () => setDeleting(null) },
+                        )
+                      }
+                    >
+                      {action.isPending ? 'Deleting…' : 'Confirm delete'}
+                    </button>
+                    <button
+                      className="secondary-btn"
+                      disabled={action.isPending}
+                      onClick={() => setDeleting(null)}
+                    >
+                      Keep aircraft
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  className="text-red-700 my-4"
+                  onClick={() => {
+                    action.reset();
+                    setDeleting(p.id);
+                  }}
+                >
+                  Delete aircraft
+                </button>
+              )}
               {p.blocks.map((b) => (
                 <p key={b.id}>
                   {stamp(b.start)} – {stamp(b.end)}{' '}
