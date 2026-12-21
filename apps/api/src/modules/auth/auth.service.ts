@@ -3,7 +3,7 @@ import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/co
 import { JwtService } from '@nestjs/jwt';
 import { argon2id, hash, verify } from 'argon2';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
-import { LoginDto, RegisterDto } from './auth.dto';
+import { LoginDto, RegisterDto, ProfileDto } from './auth.dto';
 import {
   ACCESS_SECONDS,
   AuthSession,
@@ -34,6 +34,14 @@ export class AuthService {
     private readonly db: PrismaService,
     private readonly jwt: JwtService,
   ) {}
+
+  updateProfile(id: string, { firstName, lastName }: ProfileDto) {
+    return this.db.user.update({
+      where: { id, suspended: false },
+      data: { firstName, lastName },
+      select: userFields,
+    });
+  }
 
   async register(dto: RegisterDto): Promise<AuthSession> {
     const id = randomUUID();

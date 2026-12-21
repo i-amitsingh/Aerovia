@@ -1,9 +1,10 @@
-import { useQuery, useMutation } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useQueryClient, useQuery, useMutation } from '@tanstack/react-query';
 import { api } from './commercial';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Eye, EyeOff, LogOut } from 'lucide-react';
+import { Eye, EyeOff, LogOut, Pencil, ArrowRight, Luggage, UserRound } from 'lucide-react';
 import {
   credentialsSchema,
   registrationSchema,
@@ -107,28 +108,137 @@ export function AccountForm({ signup }: { signup: boolean }) {
 
 export function Profile({ user }: { user: User }) {
   const auth = useAuthMutation();
+  const cache = useQueryClient();
+  const [editing, edit] = useState(false);
+  const save = useMutation({
+    mutationFn: (form: FormData) => api<User>('auth/profile', Object.fromEntries(form)),
+    onSuccess: async (data) => {
+      await cache.cancelQueries({ queryKey: ['session'] });
+      cache.setQueryData(['session'], data);
+      edit(false);
+    },
+  });
   return (
-    <Panel title="Your account">
-      {user.role === 'CUSTOMER' && <Application id={user.id} />}
-      <div className="profile">
-        <strong>
+    <div className="profile-grid">
+      <aside className="travel-card identity">
+        <div className="initials">
+          {user.firstName[0]}
+          {user.lastName[0]}
+        </div>
+        <h2>
           {user.firstName} {user.lastName}
-        </strong>
+        </h2>
         <p>{user.email}</p>
-        <p className="capitalize">{user.role.toLowerCase()}</p>
+        <span className="travel-tag">{user.role.toLowerCase()}</span>
+        <Link href="/my-trips">
+          <Luggage size={18} />
+          My trips <ArrowRight className="ml-auto" size={16} />
+        </Link>
+        {user.role === 'ADMIN' && (
+          <Link href="/admin">
+            Admin dashboard <ArrowRight className="ml-auto" size={16} />
+          </Link>
+        )}
+        {user.role === 'OPERATOR' && (
+          <Link href="/?fleet=1">
+            Manage fleet <ArrowRight className="ml-auto" size={16} />
+          </Link>
+        )}
+        <button
+          disabled={auth.isPending}
+          onClick={() =>
+            auth.mutate({ action: 'logout' }, { onSuccess: () => window.location.replace('/') })
+          }
+        >
+          <LogOut size={18} />
+          {auth.isPending ? 'Logging out…' : 'Log out'}
+        </button>
+        <RequestError error={auth.error} />
+      </aside>
+      <div className="grid gap-5 content-start">
+        <section className="travel-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2">
+              <UserRound size={21} />
+              Personal details
+            </h2>
+            {!editing && (
+              <button
+                className="edit-name"
+                onClick={() => {
+                  save.reset();
+                  edit(true);
+                }}
+              >
+                <Pencil size={15} />
+                Edit name
+              </button>
+            )}
+          </div>
+          <form
+            className="profile-fields"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (editing) save.mutate(new FormData(e.currentTarget));
+            }}
+          >
+            {(['firstName', 'lastName'] as const).map((k) => (
+              <label key={k}>
+                {k === 'firstName' ? 'First name' : 'Last name'}
+                {editing ? (
+                  <input
+                    required
+                    autoComplete={k === 'firstName' ? 'given-name' : 'family-name'}
+                    name={k}
+                    defaultValue={user[k]}
+                    maxLength={80}
+                  />
+                ) : (
+                  <strong>{user[k]}</strong>
+                )}
+              </label>
+            ))}
+            <div className="col-span-full">
+              Email address<strong>{user.email}</strong>
+            </div>
+            {editing && (
+              <div className="col-span-full">
+                <p>Changing your profile won’t change passenger names on existing bookings.</p>
+                <div className="flex flex-wrap gap-3 mt-4">
+                  <button className="primary-btn" disabled={save.isPending}>
+                    {save.isPending ? 'Saving…' : 'Save changes'}
+                  </button>
+                  <button
+                    className="secondary-btn"
+                    type="button"
+                    disabled={save.isPending}
+                    onClick={() => {
+                      edit(false);
+                      save.reset();
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+          {save.isSuccess && (
+            <p role="status" className="mt-4 text-emerald-700">
+              Profile updated.
+            </p>
+          )}
+          <RequestError error={save.error} />
+        </section>
+        {user.role === 'CUSTOMER' && (
+          <section className="travel-card">
+            <h2>Private charter operators</h2>
+            <p className="hint">Submit your company details or check your application status.</p>
+            <Application id={user.id} />
+          </section>
+        )}
       </div>
-      <RequestError error={auth.error} />
-      <button
-        className="secondary-btn w-full"
-        disabled={auth.isPending}
-        onClick={() =>
-          auth.mutate({ action: 'logout' }, { onSuccess: () => window.location.replace('/') })
-        }
-      >
-        <LogOut size={18} />
-        {auth.isPending ? 'Logging out…' : 'Log out'}
-      </button>
-    </Panel>
+    </div>
   );
 }
 

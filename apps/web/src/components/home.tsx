@@ -1,11 +1,10 @@
 'use client';
 
 import Image from 'next/image';
-import Link from 'next/link';
+import { Header } from './header';
 import { useState } from 'react';
-import { ArrowUpRight, ChevronDown, CircleHelp, Luggage, UserRound } from 'lucide-react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useSession } from '@/lib/auth';
+import { ArrowUpRight } from 'lucide-react';
+
 import { usePanel } from '@/lib/panel';
 import {
   airport,
@@ -15,69 +14,16 @@ import {
   selectAirport,
   type Trip,
 } from '@/lib/trip';
-import { AccountForm, Profile } from './account';
+
 import { Charter } from './charter';
 import { Commercial } from './commercial';
 import { Planner } from './planner';
-import { TripPreview, SavedTrips, Help } from './trips';
+import { TripPreview } from './trips';
 
-function Header({ dashboard }: { dashboard: () => void }) {
-  const { data: user, isLoading } = useSession();
-  const { active, show } = usePanel();
-  return (
-    <header className="topbar">
-      <nav className="wrap" aria-label="Main">
-        <Link className="brand" href="/" aria-label="AeroVia home">
-          <Image src="/icon.svg" alt="" width={40} height={38} priority />
-          AeroVia
-        </Link>
-        <div className="nav-actions">
-          {user?.role === 'ADMIN' && <Link href="/admin">Admin</Link>}
-          {user?.role === 'OPERATOR' && <button onClick={dashboard}>Fleet</button>}
-          <button className="nav-link" onClick={() => show('trips')} aria-label="My trips">
-            <Luggage size={19} />
-            <span>My trips</span>
-          </button>
-          <button className="nav-link" onClick={() => show('help')} aria-label="Help">
-            <CircleHelp size={19} />
-            <span>Help</span>
-          </button>
-          <div className="account-links">
-            {user ? (
-              <button className="profile-link" onClick={() => show('profile')}>
-                <UserRound size={18} />
-                <span>{user.firstName}</span>
-                <ChevronDown size={16} />
-              </button>
-            ) : (
-              <>
-                <button className="login-link" disabled={isLoading} onClick={() => show('login')}>
-                  Log in
-                </button>
-                <button
-                  className="primary-btn signup-link"
-                  disabled={isLoading}
-                  onClick={() => show('register')}
-                >
-                  Sign up
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </nav>
-      {active === 'login' && <AccountForm signup={false} />}
-      {active === 'register' && <AccountForm signup />}
-      {active === 'profile' && user && <Profile user={user} />}
-      {active === 'help' && <Help />}
-    </header>
-  );
-}
-
-function Landing({ today }: { today: string }) {
-  const [operator, setOperator] = useState(false);
+export function Home({ today, initial, fleet }: { today: string; initial?: Trip; fleet: boolean }) {
+  const [operator, setOperator] = useState(fleet);
   const [search, setSearch] = useState(false);
-  const [trip, setTrip] = useState(() => defaultTrip(today));
+  const [trip, setTrip] = useState(() => initial ?? defaultTrip(today));
   const { active, show } = usePanel();
 
   function goToPlan(next?: Trip) {
@@ -156,16 +102,6 @@ function Landing({ today }: { today: string }) {
         </main>
       )}
       {active === 'preview' && <TripPreview trip={trip} />}
-      {active === 'trips' && <SavedTrips onSelect={goToPlan} />}
     </>
-  );
-}
-
-export function Home({ today }: { today: string }) {
-  const [client] = useState(() => new QueryClient());
-  return (
-    <QueryClientProvider client={client}>
-      <Landing today={today} />
-    </QueryClientProvider>
   );
 }

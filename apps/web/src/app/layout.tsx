@@ -1,3 +1,4 @@
+import { SessionProvider } from '@/components/session-provider';
 import { connection } from 'next/server';
 import type { Metadata } from 'next';
 import '@fontsource-variable/dm-sans/index.css';
@@ -13,7 +14,9 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   await connection();
   return (
     <html lang="en-IN">
-      <body>{children}</body>
+      <body>
+        <SessionProvider>{children}</SessionProvider>
+      </body>
     </html>
   );
 }

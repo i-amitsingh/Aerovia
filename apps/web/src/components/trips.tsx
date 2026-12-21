@@ -1,5 +1,5 @@
-import { Requests } from './charter';
-import { History } from './commercial';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowRight, Bookmark, Trash2 } from 'lucide-react';
 import { airport, displayDate, readTrips, travellers, type Trip } from '@/lib/trip';
@@ -42,19 +42,22 @@ function Summary({ trip }: { trip: Trip }) {
 }
 
 export function TripPreview({ trip }: { trip: Trip }) {
+  const router = useRouter();
   const show = usePanel((state) => state.show);
   const [failed, setFailed] = useState(false);
   function save() {
     const others = loadTrips().filter((saved) => JSON.stringify(saved) !== JSON.stringify(trip));
-    if (saveTrips([trip, ...others].slice(0, 20))) show('trips');
-    else setFailed(true);
+    if (saveTrips([trip, ...others].slice(0, 20))) {
+      show(null);
+      router.push('/my-trips?tab=saved');
+    } else setFailed(true);
   }
   return (
     <Panel
       title="Your trip preview"
       description={
         trip.mode === 'flight'
-          ? 'Live fares and booking aren’t available yet. Save this trip to revisit your plans in this browser.'
+          ? 'Save this plan in your browser. You can check current fares when you return.'
           : 'This is a preview. No request has been sent to a charter operator. You can save the trip in this browser.'
       }
     >
@@ -76,7 +79,7 @@ export function TripPreview({ trip }: { trip: Trip }) {
   );
 }
 
-export function SavedTrips({ onSelect }: { onSelect: (trip?: Trip) => void }) {
+export function SavedTrips() {
   const [trips, setTrips] = useState(loadTrips);
   const [failed, setFailed] = useState(false);
   function remove(index: number) {
@@ -85,19 +88,22 @@ export function SavedTrips({ onSelect }: { onSelect: (trip?: Trip) => void }) {
     else setFailed(true);
   }
   return (
-    <Panel
-      title="My trips"
-      description="Your 20 most recent saved plans stay in this browser, even after you log out. They aren’t bookings."
-    >
-      <Requests />
-      <History />
-      <h3 className="font-bold mt-4">Saved plans</h3>
+    <section className="saved-list">
+      <p className="hint">
+        Up to 20 plans stay in this browser, even after logout. Open one to check current prices.
+      </p>
       {trips.length === 0 && <p className="text-center my-8 text-slate-600">No saved trips yet.</p>}
       {trips.map((trip, index) => (
         <div key={JSON.stringify(trip)} className="saved-row">
-          <button className="flex-1 text-left" onClick={() => onSelect(trip)}>
+          <Link
+            className="resume-plan"
+            href={'/?plan=' + encodeURIComponent(JSON.stringify(trip)) + '#plan'}
+          >
             <Summary trip={trip} />
-          </button>
+            <span>
+              Open plan <ArrowRight size={16} />
+            </span>
+          </Link>
           <button
             className="icon-btn"
             aria-label={'Remove trip to ' + airport(trip.destination).city}
@@ -112,10 +118,7 @@ export function SavedTrips({ onSelect }: { onSelect: (trip?: Trip) => void }) {
           Unable to update browser storage.
         </p>
       )}
-      <button className="primary-btn w-full mt-5" onClick={() => onSelect()}>
-        Plan a trip
-      </button>
-    </Panel>
+    </section>
   );
 }
 

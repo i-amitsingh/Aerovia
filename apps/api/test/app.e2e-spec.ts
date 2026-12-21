@@ -128,6 +128,14 @@ describe('HTTP API with Postgres and Redis', () => {
       role: 'CUSTOMER',
     });
     const initial = cookies(signup);
+    const names = { firstName: 'Demo', lastName: 'Name' };
+    await post('profile').send(names).expect(401);
+    await post('profile', initial)
+      .send({ ...names, role: 'ADMIN' })
+      .expect(400);
+    await post('profile', initial)
+      .send({ ...names, email: 'demo@example.test' })
+      .expect(400);
     expect(initial).toContain('access_token=');
     expect(initial).toContain('refresh_token=');
     await post('register').send(account).expect(409);

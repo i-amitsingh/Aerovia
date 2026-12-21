@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plane, ArrowLeft, Users, MapPin } from 'lucide-react';
@@ -176,9 +177,25 @@ export function Requests({ expand = false }: { expand?: boolean }) {
   if (!user) return null;
   return (
     <div className="charter my-5">
-      <h3>My charters</h3>
-      {result.error?.message}
-      {result.data?.length === 0 && <p>No charter requests yet.</p>}
+      {expand && <h3>My charters</h3>}
+      {result.isPending && <p role="status">Loading charters…</p>}
+      {result.error && (
+        <p role="alert">
+          {result.error.message} <button onClick={() => result.refetch()}>Retry</button>
+        </p>
+      )}
+      {result.data?.length === 0 && (
+        <div className="trip-empty">
+          <span className="travel-icon">
+            <Plane />
+          </span>
+          <h3>No charter requests yet.</h3>
+          <p>Compare aircraft and request a quote for your next trip.</p>
+          <Link href="/?mode=charter#plan" className="primary-btn">
+            Plan a charter
+          </Link>
+        </div>
+      )}
       {result.data?.map((r, i) => (
         <details key={r.id} open={expand && i === 0} className="py-3 border-b border-slate-200">
           <summary>

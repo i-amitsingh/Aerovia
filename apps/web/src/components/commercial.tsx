@@ -1,6 +1,14 @@
+import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plane, ArrowLeft, CreditCard } from 'lucide-react';
+import {
+  Plane,
+  ArrowLeft,
+  CreditCard,
+  ChevronDown,
+  ArrowRight,
+  Search as SearchIcon,
+} from 'lucide-react';
 import { airport, travellers, displayDate, type Trip } from '@/lib/trip';
 import { currentUser, useSession } from '@/lib/auth';
 import { usePanel } from '@/lib/panel';
@@ -349,14 +357,28 @@ function Receipt({ booking: b }: { booking: Booking }) {
 }
 function HistoryRow({ booking: b }: { booking: Booking }) {
   const [open, setOpen] = useState(false);
+  const { trip, flights } = b.itinerary;
   return (
-    <details
-      className="py-3 border-b border-slate-200"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
+    <details className="travel-card booking-card" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {b.itinerary.trip.origin} → {b.itinerary.trip.destination} · {b.reference} ·{' '}
-        {b.status.replaceAll('_', ' ').toLowerCase()}
+        <span className="travel-icon">
+          <Plane size={22} />
+        </span>
+        <span className="booking-route">
+          <b>
+            {airport(trip.origin).city} <ArrowRight size={17} /> {airport(trip.destination).city}
+          </b>
+          <small>
+            {displayDate(trip.departure)}
+            {trip.returning && ' – ' + displayDate(trip.returning)} · {flights[0]?.airline} ·{' '}
+            {b.reference}
+          </small>
+        </span>
+        <span className="travel-tag" data-status={b.status}>
+          {b.status.replaceAll('_', ' ').toLowerCase()}
+        </span>
+        <b>{money(b.total)}</b>
+        <ChevronDown size={19} className="expand-icon" />
       </summary>
       {open && <Receipt booking={b} />}
     </details>
@@ -364,24 +386,97 @@ function HistoryRow({ booking: b }: { booking: Booking }) {
 }
 export function History() {
   const { data: user } = useSession();
+  const [text, search] = useState('');
+  const [status, filter] = useState('');
   const history = useQuery({
     queryKey: ['bookings', user?.id],
     queryFn: () => api<Booking[]>('bookings'),
     enabled: !!user,
     retry: false,
   });
-  if (!user) return <p>Log in to view your flight bookings.</p>;
+  if (history.isPending) return <p role="status">Loading flights…</p>;
+  if (history.error)
+    return (
+      <div className="trip-empty">
+        <p role="alert">{history.error.message}</p>
+        <button className="secondary-btn" onClick={() => history.refetch()}>
+          Retry
+        </button>
+      </div>
+    );
+  if (!history.data.length)
+    return (
+      <div className="trip-empty">
+        <span className="travel-icon">
+          <Plane />
+        </span>
+        <h2>No flight bookings yet</h2>
+        <p>When you book a flight, you’ll find the itinerary and payment details here.</p>
+        <Link href="/#plan" className="primary-btn">
+          Search flights
+        </Link>
+      </div>
+    );
+  const matches = history.data.filter((b) => {
+    const t = b.itinerary.trip;
+    return (
+      (!status || b.status === status) &&
+      [
+        b.reference,
+        b.pnr,
+        t.origin,
+        t.destination,
+        airport(t.origin).city,
+        airport(t.destination).city,
+        ...b.itinerary.flights.map((f) => f.airline),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(text.trim().toLowerCase())
+    );
+  });
   return (
-    <div className="my-4">
-      <h3 className="font-bold">Flight bookings</h3>
-      {history.isPending
-        ? 'Loading…'
-        : history.error
-          ? history.error.message
-          : history.data.length === 0
-            ? 'No bookings yet.'
-            : history.data.map((b) => <HistoryRow booking={b} key={b.reference} />)}
-    </div>
+    <section>
+      <div className="booking-tools">
+        <label>
+          <SearchIcon size={18} />
+          <input
+            type="search"
+            aria-label="Search bookings"
+            placeholder="City, airport, airline, reference or PNR"
+            value={text}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+        <select aria-label="Booking status" value={status} onChange={(e) => filter(e.target.value)}>
+          <option value="">All statuses</option>
+          {[...new Set(history.data.map((b) => b.status))].map((s) => (
+            <option key={s} value={s}>
+              {s.replaceAll('_', ' ').toLowerCase()}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="grid gap-4">
+        {matches.map((b) => (
+          <HistoryRow booking={b} key={b.reference} />
+        ))}
+      </div>
+      {!matches.length && (
+        <div className="trip-empty">
+          <h2>No matching bookings</h2>
+          <button
+            className="secondary-btn"
+            onClick={() => {
+              search('');
+              filter('');
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
@@ -560,45 +655,57 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                         : 'Choose departure'}{' '}
                     · {list.length} flights
                   </h3>
-                  <div className="filters">
-                    <select
-                      aria-label="Departure time"
-                      value={period}
-                      onChange={(e) => setPeriod(e.target.value)}
-                    >
-                      <option value="">Any departure</option>
-                      <option value="1">Morning</option>
-                      <option value="2">Afternoon</option>
-                      <option value="3">Evening</option>
-                    </select>
-                    <input
-                      className="bg-white rounded-lg border border-slate-300 p-2 w-36"
-                      aria-label="Maximum price"
-                      type="number"
-                      min="0"
-                      placeholder="Max fare (₹)"
-                      value={max}
-                      onChange={(e) => setMax(e.target.value)}
-                    />
-                    <select
-                      aria-label="Sort flights"
-                      value={sort}
-                      onChange={(e) => setSort(e.target.value as typeof sort)}
-                    >
-                      <option value="total">Cheapest first</option>
-                      <option value="minutes">Fastest first</option>
-                      <option value="start">Earliest first</option>
-                    </select>
-                    <select
-                      aria-label="Airline"
-                      value={airline}
-                      onChange={(e) => setAirline(e.target.value)}
-                    >
-                      <option value="">All airlines</option>
-                      {[...new Set(leg.map((f) => f.airline))].map((a) => (
-                        <option key={a}>{a}</option>
-                      ))}
-                    </select>
+                  <div className="filters" role="group" aria-label="Flight filters">
+                    <label className="filter-field">
+                      <span>Departure</span>
+                      <select
+                        aria-label="Departure time"
+                        value={period}
+                        onChange={(e) => setPeriod(e.target.value)}
+                      >
+                        <option value="">Any departure</option>
+                        <option value="1">Morning</option>
+                        <option value="2">Afternoon</option>
+                        <option value="3">Evening</option>
+                      </select>
+                    </label>
+                    <label className="filter-field">
+                      <span>Maximum fare</span>
+                      <input
+                        className="fare-filter"
+                        aria-label="Maximum price"
+                        type="number"
+                        min="0"
+                        placeholder="Max fare (₹)"
+                        value={max}
+                        onChange={(e) => setMax(e.target.value)}
+                      />
+                    </label>
+                    <label className="filter-field">
+                      <span>Sort by</span>
+                      <select
+                        aria-label="Sort flights"
+                        value={sort}
+                        onChange={(e) => setSort(e.target.value as typeof sort)}
+                      >
+                        <option value="total">Cheapest first</option>
+                        <option value="minutes">Fastest first</option>
+                        <option value="start">Earliest first</option>
+                      </select>
+                    </label>
+                    <label className="filter-field">
+                      <span>Airline</span>
+                      <select
+                        aria-label="Airline"
+                        value={airline}
+                        onChange={(e) => setAirline(e.target.value)}
+                      >
+                        <option value="">All airlines</option>
+                        {[...new Set(leg.map((f) => f.airline))].map((a) => (
+                          <option key={a}>{a}</option>
+                        ))}
+                      </select>
+                    </label>
                     <label>
                       <input type="checkbox" checked={direct} onChange={() => setDirect(!direct)} />{' '}
                       Non-stop
@@ -608,6 +715,21 @@ export function Commercial({ trip, edit }: { trip: Trip; edit: () => void }) {
                         <input type="checkbox" checked={flex} onChange={() => setFlex(!flex)} />{' '}
                         Refundable
                       </label>
+                    )}
+                    {(period || max || airline || direct || flex || sort !== 'total') && (
+                      <button
+                        className="filter-reset"
+                        onClick={() => {
+                          setPeriod('');
+                          setMax('');
+                          setAirline('');
+                          setDirect(false);
+                          setFlex(false);
+                          setSort('total');
+                        }}
+                      >
+                        Reset filters
+                      </button>
                     )}
                   </div>
                   {!list.length && <p>No matching flights. Change filters, times or dates.</p>}

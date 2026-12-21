@@ -1167,3 +1167,74 @@ h2 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Flight search controls */
+.filters {
+  padding: 20px;
+  background: #fff;
+  border: 1px solid #dce5f1;
+  border-radius: 16px;
+  gap: 16px;
+  align-items: end;
+  box-shadow: 0 4px 15px #15396906;
+}
+.filters .filter-field {
+  display: grid;
+  gap: 7px;
+  flex: 1 1 150px;
+  min-width: 0;
+  color: #53647c;
+  font-size: 12px;
+  font-weight: 600;
+}
+.filters select,
+.filters .fare-filter {
+  width: 100%;
+  height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #cddbed;
+  border-radius: 9px;
+  background-color: #f8faff;
+  font-size: 14px;
+  color: #142d50;
+  font-weight: 500;
+}
+.filters > label:not(.filter-field) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.filters input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: #1763e8;
+  cursor: pointer;
+}
+.filters :is(input, select, button):focus-visible {
+  outline: 3px solid #92bcff;
+  outline-offset: 3px;
+}
+.filter-reset {
+  color: #1154bd;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 44px;
+}
+.filter-reset:hover {
+  text-decoration: underline;
+}
+@media (max-width: 620px) {
+  .filters {
+    padding: 14px;
+    gap: 12px;
+  }
+  .filters .filter-field {
+    flex-basis: calc(50% - 12px);
+  }
+  .filters > label:not(.filter-field) {
+    flex: 1 1 auto;
+  }
+}

@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
-import { LoginDto, RegisterDto } from './auth.dto';
+import { LoginDto, RegisterDto, ProfileDto } from './auth.dto';
 import { AuthService } from './auth.service';
 import {
   ACCESS_COOKIE,
@@ -68,6 +68,14 @@ export class AuthController {
   @ApiOperation({ summary: 'Check the current browser session, including anonymous visitors' })
   session(@Req() req: Request) {
     return this.auth.session(req.cookies?.[ACCESS_COOKIE], req.cookies?.[REFRESH_COOKIE]);
+  }
+
+  @Post('profile')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Update your own first and last name' })
+  updateProfile(@Req() req: Request & { user: PublicUser }, @Body() input: ProfileDto) {
+    return this.auth.updateProfile(req.user.id, input);
   }
 
   @Get('me')

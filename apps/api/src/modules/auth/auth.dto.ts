@@ -1,3 +1,4 @@
+import { IntersectionType } from '@nestjs/swagger';
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsString, Length, MaxLength } from 'class-validator';
@@ -21,7 +22,7 @@ export class LoginDto {
   password!: string;
 }
 
-export class RegisterDto extends LoginDto {
+export class ProfileDto {
   @ApiProperty({ example: 'Avi', minLength: 1, maxLength: 80 })
   @Transform(trim)
   @IsString()
@@ -34,3 +35,5 @@ export class RegisterDto extends LoginDto {
   @Length(1, 80)
   lastName!: string;
 }
+
+export class RegisterDto extends IntersectionType(LoginDto, ProfileDto) {}

@@ -14,7 +14,7 @@ test('customer can create an account, reload, log out and log back in', async ({
     await dialog.getByLabel('Email').fill(email);
     await dialog.getByLabel('Password', { exact: true }).fill(password);
     await dialog.getByRole('button', { name: 'Create account' }).click();
-    const profile = page.getByRole('button', { name: 'Anika' });
+    const profile = page.getByRole('link', { name: /Anika/ });
     await expect(profile).toBeVisible();
     const action = (name: string) => page.getByRole('button', { name, exact: true });
     await page.getByLabel('Round trip').check();
@@ -33,23 +33,39 @@ test('customer can create an account, reload, log out and log back in', async ({
     await expect(page.getByText('Test payment confirmed')).toBeVisible();
     await page.reload();
     await expect(profile).toBeVisible();
-    await action('My trips').click();
-    await dialog.locator('summary').first().click();
-    await expect(dialog).toContainText('Test Person');
-    await expect(dialog.getByText('E-ticket PDF')).toBeVisible();
+    await page.getByRole('link', { name: 'My trips' }).click();
+    await expect(page).toHaveURL(/my-trips$/);
+    await expect(dialog).toHaveCount(0);
+    const main = page.locator('main');
+    await main.getByRole('searchbox').fill('nomatch123');
+    await expect(main).toContainText('No matching bookings');
+    await main.getByRole('searchbox').clear();
+    await page.locator('main summary').first().click();
+    await expect(main).toContainText('Test Person');
+    await expect(main.getByText('E-ticket PDF')).toBeVisible();
     await action('Cancel booking').click();
     await action('Confirm cancellation').click();
-    await expect(dialog).toContainText('Booking cancelled');
-    await action('Close').click();
+    await expect(main).toContainText('Booking cancelled');
     await profile.click();
-    await expect(dialog).toContainText(email);
-    await dialog.getByRole('button', { name: 'Log out' }).click();
+    await expect(page).toHaveURL(/profile$/);
+    await expect(main).toContainText(email);
+    await action('Edit name').click();
+    await main.getByLabel('Last name').fill('Kapoor');
+    await action('Save changes').click();
+    await expect(main).toContainText('Anika Kapoor');
+    await page.reload();
+    await expect(main).toContainText('Anika Kapoor');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await action('Log out').click();
+    await page.waitForURL('/');
     await page.getByRole('button', { name: 'Log in' }).click();
     await dialog.getByLabel('Email').fill(email);
     await dialog.getByLabel('Password', { exact: true }).fill(password);
     await dialog.getByRole('button', { name: 'Log in' }).click();
     await profile.click();
-    await dialog.getByRole('button', { name: 'Log out' }).click();
+    await action('Log out').click();
+    await page.waitForURL('/');
     await expect(page.getByRole('button', { name: 'Sign up' })).toBeVisible();
   } finally {
     await removeBrowserAccount(email);
@@ -70,12 +86,17 @@ for (const width of [390, 1440]) {
     await button('Save trip').click();
     await expect(dialog).toContainText('Goa');
     await button('Save trip').click();
-    await expect(dialog).toContainText('My trips');
+    await expect(page).toHaveURL(/my-trips[?]tab=saved/);
     await page.reload();
-    await button('My trips').click();
+    await expect(page.locator('main')).toContainText('Goa');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.getByRole('link', { name: /Open plan/ }).click();
+    await expect(page).toHaveURL(/plan=/);
+    await expect(page.locator('main')).toContainText('Goa');
+    await page.goBack();
     await button('Remove trip to Goa').click();
-    await expect(dialog).toContainText('No saved trips');
-    await button('Close').click();
+    await expect(page.locator('main')).toContainText('No saved trips');
+    await page.getByRole('link', { name: 'AeroVia home' }).click();
     await button('Private charter').click();
     await button('Swap airports').click();
     await button('Browse aircraft').click();
@@ -96,7 +117,7 @@ test('charter comparison, deposit and remaining payment', async ({ page }) => {
     await dialog.getByLabel('Email').fill(email);
     await dialog.getByLabel('Password', { exact: true }).fill(randomUUID());
     await button('Create account').click();
-    await expect(button('Demo')).toBeVisible();
+    await expect(page.getByRole('link', { name: /Demo · Profile/ })).toBeVisible();
     await button('Private charter').click();
     await button('Browse aircraft').click();
     await button('Request quotations').click();
@@ -109,9 +130,10 @@ test('charter comparison, deposit and remaining payment', async ({ page }) => {
     await button('Simulate success').click();
     await expect(page.getByText(/Fully paid/)).toBeVisible();
     await page.reload();
-    await button('My trips').click();
-    await dialog.locator('summary').first().click();
-    await expect(dialog).toContainText('Fully paid');
+    await page.getByRole('link', { name: 'My trips' }).click();
+    await page.getByRole('link', { name: 'Private charters' }).click();
+    await page.locator('main summary').first().click();
+    await expect(page.locator('main')).toContainText('Fully paid');
   } finally {
     await removeBrowserAccount(email);
   }
@@ -157,7 +179,7 @@ test('admin can inspect revenue and review queues', async ({ page }) => {
 });
 
 test('page responses rotate nonces and disallow framing', async ({ request }) => {
-  for (const path of ['/', '/admin']) {
+  for (const path of ['/', '/admin', '/profile', '/my-trips']) {
     const first = await request.get(path);
     const headers = first.headers();
     expect(headers['x-frame-options']).toBe('DENY');
